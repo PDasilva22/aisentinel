@@ -1,0 +1,18 @@
+graph TD
+    DEV[Development] --> CODE[Write Code]
+    CODE --> MODEL[Select Model]
+    MODEL --> PIPE[Configure Pipeline]
+    PIPE --> GATE{Security Gates}
+
+    GATE --> TRIVY[Trivy]
+    GATE --> FORTIFY[Fortify]
+    GATE --> SONAR[SonarQube]
+    GATE --> AI[AISentinel]
+
+    TRIVY --> PASS{All Pass}
+    FORTIFY --> PASS
+    SONAR --> PASS
+    AI --> PASS
+
+    PASS -->|Yes| DEPLOY[Deploy]
+    PASS -->|No| BLOCK[Block]

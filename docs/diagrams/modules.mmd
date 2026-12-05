@@ -1,0 +1,22 @@
+graph TB
+    CLI[CLI] --> SCAN[Scanner]
+    CLI --> RT[Red Team]
+    CLI --> COMP[Compliance]
+    CLI --> BOM[AI-BOM]
+    CLI --> MKT[Marketplace]
+    CLI --> SAAS[SaaS]
+    CLI --> INT[Integrations]
+
+    SCAN --> R1[Core Rules]
+    MKT --> R2[Industry Rules]
+    MKT --> R3[Custom Rules]
+
+    SAAS --> AUTH[Auth and API Keys]
+    SAAS --> TEAM[Teams and RBAC]
+    SAAS --> BILL[Billing]
+    SAAS --> WH[Webhooks]
+
+    INT --> GH[GitHub Actions]
+    INT --> GL[GitLab CI]
+    INT --> JK[Jenkins]
+    INT --> AZ[Azure DevOps]

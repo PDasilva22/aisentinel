@@ -1,0 +1,46 @@
+graph LR
+    subgraph INPUTS
+        P[Prompt]
+        T[Target Dir]
+        M[Model]
+    end
+
+    subgraph ENGINE
+        PS[Prompt Scanner]
+        FS[File Scanner]
+        MS[Model Scanner]
+        GV[Guardrails]
+        PL[Pipeline Scanner]
+    end
+
+    subgraph RULES
+        OWASP[OWASP LLM Top 10]
+        BP[Best Practices]
+        EXT[Extended Rules]
+        IND[Industry Packs]
+    end
+
+    subgraph OUTPUT
+        TERM[Terminal]
+        JOUT[JSON]
+        SARIF[SARIF]
+    end
+
+    P --> PS
+    T --> FS
+    M --> MS
+    T --> GV
+    T --> PL
+
+    PS --> OWASP
+    PS --> EXT
+    FS --> OWASP
+    FS --> BP
+    MS --> OWASP
+    GV --> BP
+    PL --> BP
+    PL --> EXT
+
+    OWASP --> TERM
+    OWASP --> JOUT
+    OWASP --> SARIF
