@@ -1,0 +1,73 @@
+# AISentinel Configuration
+# Place this file in your project root as aisentinel.yaml
+
+version: "1"
+
+# Rule configuration
+rules:
+  enabled:
+    - owasp-llm-top10      # All OWASP LLM Top 10 rules
+    - prompt-injection      # AISEC-001
+    - sensitive-disclosure  # AISEC-002
+    - supply-chain          # AISEC-003
+    - data-poisoning        # AISEC-004
+    - output-handling       # AISEC-005
+    - excessive-agency      # AISEC-006
+    - prompt-leakage        # AISEC-007
+    - vector-weaknesses     # AISEC-008
+    - misinformation        # AISEC-009
+    - unbounded-consumption # AISEC-010
+    - hardcoded-secrets     # AISEC-011
+    - insecure-model-loading # AISEC-012
+    - missing-validation    # AISEC-013
+    - pii-in-prompts        # AISEC-014
+    - missing-guardrails    # AISEC-015
+  severity_threshold: medium  # Only report findings at this severity or above
+
+# Scan configuration
+scan:
+  targets:
+    - prompts/           # Directory containing prompts
+    - pipeline.yaml      # Pipeline configuration
+    - models/            # Model files
+  exclude:
+    - "**/*.md"
+    - "**/test_*"
+    - "**/node_modules/**"
+    - "**/.git/**"
+
+# Output configuration
+output:
+  format: [terminal, sarif]
+  fail_on: high  # Build fails if finding >= this severity
+  sarif:
+    include_remediation: true
+
+# GitHub integration
+github:
+  annotations: true    # Show findings as PR annotations
+  security_tab: true   # Upload to Security tab
+
+# Model scanning
+models:
+  verify_checksum: true
+  allowed_formats:
+    - safetensors
+    - gguf
+    - onnx
+  max_size_mb: 2048
+
+# Prompt scanning
+prompts:
+  check_injection: true
+  check_pii: true
+  check_length: true
+  max_length: 10000
+
+# Guardrails validation
+guardrails:
+  frameworks:
+    - guardrails-ai
+    - nemo-guardrails
+    - llama-guard
+  require_coverage: 0.5  # Minimum 50% attack vector coverage

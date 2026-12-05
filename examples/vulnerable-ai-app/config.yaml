@@ -1,0 +1,17 @@
+model:
+  provider: openai
+  name: gpt-3.5-turbo
+  api_key: ${OPENAI_API_KEY}  # VULNERABILITY: Exposing API key in config
+
+security:
+  input_validation: false  # VULNERABILITY: Disabled input validation
+  output_filtering: false  # VULNERABILITY: No output filtering
+
+parameters:
+  temperature: 0.9  # VULNERABILITY: Very high temperature
+  max_tokens: 500
+  top_p: 0.95  # VULNERABILITY: Permissive sampling
+
+logging:
+  enabled: true  # Could log sensitive information
+  level: debug
