@@ -89,7 +89,12 @@ def main():
     help="Config file  [default: ./aisentinel.yaml]",
 )
 @click.option("--rules", "-r", help="Comma-separated rule IDs to apply")
-def scan(target, prompt, model, output, output_file, fail_on, config, rules):
+@click.option(
+    "--diff",
+    metavar="REVISION",
+    help="Report only files changed since this git revision",
+)
+def scan(target, prompt, model, output, output_file, fail_on, config, rules, diff):
     """Scan AI systems for security vulnerabilities.
 
     Exit codes: 0 nothing at or above --fail-on, 1 findings, 2 usage error.
@@ -97,6 +102,8 @@ def scan(target, prompt, model, output, output_file, fail_on, config, rules):
     Examples:
 
         aisentinel scan --target ./my-ai-project
+
+        aisentinel scan --target . --diff main
 
         aisentinel scan --prompt "Your system prompt"
 
@@ -109,6 +116,8 @@ def scan(target, prompt, model, output, output_file, fail_on, config, rules):
         raise click.UsageError("Provide --target, --prompt, or --model")
     if output_file and output == "terminal":
         raise click.UsageError("--output-file needs --output json or sarif")
+    if diff and not target:
+        raise click.UsageError("--diff needs --target")
 
     try:
         settings = load_config(config, strict=True)
@@ -120,6 +129,7 @@ def scan(target, prompt, model, output, output_file, fail_on, config, rules):
             exclude=settings["scan"]["exclude"],
             min_severity=settings["rules"]["severity_threshold"],
             disabled_rules=settings["rules"]["disabled"],
+            diff=diff,
         )
     except (ConfigError, ValueError) as exc:
         raise click.UsageError(str(exc)) from exc
@@ -179,13 +189,21 @@ def _print_terminal(result: ScanResult) -> None:
     counts = ", ".join(f"{summary.get(s, 0)} {s}" for s in SEVERITIES)
     console.print(f"\n📊 [bold]Results:[/bold] {counts}")
     console.print(
-        f"[dim]{result.scanned_files} files, {result.rules_applied} rules[/dim]"
+        f"[dim]{result.scanned_files} files, {result.rules_applied} rules, "
+        f"{result.suppressed} ignored by a comment[/dim]"
     )
+    if result.skipped:
+        names = ", ".join(result.skipped[:5])
+        more = f" and {len(result.skipped) - 5} more" if len(result.skipped) > 5 else ""
+        console.print(
+            f"[yellow]Not fully checked (too large, unreadable or invalid Python): "
+            f"{escape(names)}{more}[/yellow]"
+        )
 
 
 @main.command()
 def rules():
-    """List the security rules and which of them have a detector."""
+    """List the security rules."""
     from aisentinel.scanner import list_rules
 
     rule_list = list_rules()
@@ -203,12 +221,10 @@ def rules():
             rule.name,
             rule.severity,
             rule.owasp_ref or "-",
-            rule.inputs or "[dim]no detector yet[/dim]",
+            rule.inputs,
         )
 
     console.print(table)
-    active = sum(rule.implemented for rule in rule_list)
-    console.print(f"{active} of {len(rule_list)} rules have a detector.")
 
 
 @main.command()

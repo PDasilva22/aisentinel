@@ -8,6 +8,7 @@ from click.testing import CliRunner
 
 from aisentinel import __version__
 from aisentinel.cli import main
+from aisentinel.rules import DETECTORS
 from aisentinel.scanner import run_scan
 
 ROOT = Path(__file__).parents[2]
@@ -81,7 +82,8 @@ def test_fail_on(cli, tmp_path):
     [
         ["scan"],
         ["scan", "-t", SECURE, "--output-file", "x"],
-        ["scan", "-t", SECURE, "--rules", "AISEC-005"],
+        ["scan", "-t", SECURE, "--rules", "AISEC-016"],
+        ["scan", "--prompt", "x", "--diff", "main"],
         ["scan", "-t", SECURE, "--rules", "AISEC-999"],
         ["compliance", "-t", SECURE, "--output-file", "x"],
     ],
@@ -126,10 +128,9 @@ def test_custom_rule_from_creation_to_finding(cli, tmp_path):
     assert (finding["rule_id"], finding["line"]) == (rule_id, 2)
 
 
-def test_rules_lists_the_ones_without_detector(cli):
+def test_rules_lists_every_rule(cli):
     output = cli("rules").output
-    assert "no detector yet" in output
-    assert "19 of 27 rules" in output
+    assert all(rule_id in output for rule_id in DETECTORS)
 
 
 def test_redteam_and_compliance_make_no_verdict(cli):

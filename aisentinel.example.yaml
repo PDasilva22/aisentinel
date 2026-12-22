@@ -8,7 +8,7 @@ version: "1"
 rules:
   # Rules to leave out. See `aisentinel rules` for the IDs.
   disabled:
-    - AISEC-017
+    - AISEC-015
   # Findings below this severity are not reported: critical, high, medium, low
   severity_threshold: low
 

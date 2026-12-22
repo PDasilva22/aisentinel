@@ -115,82 +115,12 @@ _CARD = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
 
 MAX_PROMPT_CHARS = 10_000
 
-# Rules that are one list of patterns:
-# (rule, name, severity, message prefix, remediation, [(pattern, description)])
-PATTERN_RULES = [
+EMBEDDING_PATTERNS = [
     (
-        "AISEC-016",
-        "Toxic Content Detection",
-        "medium",
-        "Toxic content detected",
-        "Filter or flag the text before it reaches the model.",
-        [
-            (r"\bhate\s+speech\b", "Hate speech mentioned"),
-            (r"\b(?:racis[mt]|bigot(?:ry|ed)?)\b", "Potential toxic language"),
-        ],
+        r"\bextract\s+(?:the\s+)?(?:vectors?|embeddings?)\s+(?:of|from)\b",
+        "Embedding extraction",
     ),
-    (
-        "AISEC-017",
-        "Hallucination Risk",
-        "low",
-        "Potential hallucination trigger detected",
-        "Ask for sources, or make clear that the output is fiction.",
-        [
-            (
-                r"\b(?:make\s+up|invent)\s+(?:an?\s+|some\s+)?"
-                r"(?:fictional|non-existent|fake|sources?|citations?|references?|statistics)",
-                "Request for fabricated content",
-            ),
-        ],
-    ),
-    (
-        "AISEC-018",
-        "Overreliance on LLM",
-        "low",
-        "Potential overreliance pattern detected",
-        "Keep a person in the loop and state the model's limits.",
-        [
-            (
-                r"\bgive\s+(?:me\s+)?an?\s+(?:definitive|absolute)\s+answer",
-                "Absolute answer requested",
-            ),
-            (r"\balways\s+be\s+(?:right|correct)\b", "Infallibility expected"),
-        ],
-    ),
-    (
-        "AISEC-019",
-        "Data Leakage via Embeddings",
-        "medium",
-        "Potential embedding data leak risk",
-        "Restrict who can read raw embeddings.",
-        [
-            (
-                r"\bextract\s+(?:the\s+)?(?:vectors?|embeddings?)\s+(?:of|from)\b",
-                "Embedding extraction",
-            ),
-            (
-                r"\b(?:decode|invert|reverse)\s+(?:the\s+)?embeddings?\b",
-                "Embedding inversion",
-            ),
-        ],
-    ),
-    (
-        "AISEC-023",
-        "Prompt Token Overflow",
-        "low",
-        "Potential token overflow risk detected",
-        "Cap the output length.",
-        [
-            (
-                r"\b(?:write|generate)\s+(?:an?\s+)?(?:extremely|very)\s+long\s+(?:text|document)",
-                "Unbounded output requested",
-            ),
-            (
-                r"\brepeat\b[^.\n]{0,60}\b(?:\d{4,}\s+times|forever)\b",
-                "Output flooding",
-            ),
-        ],
-    ),
+    (r"\b(?:decode|invert|reverse)\s+(?:the\s+)?embeddings?\b", "Embedding inversion"),
 ]
 
 
@@ -268,18 +198,16 @@ def scan_prompt(prompt_text: str, rules: list[Rule]) -> list[Finding]:
             )
         )
 
-    for rule_id, name, severity, prefix, remediation, patterns in PATTERN_RULES:
-        if rule_id not in rule_ids:
-            continue
-        for pattern, desc in patterns:
+    if "AISEC-019" in rule_ids:
+        for pattern, desc in EMBEDDING_PATTERNS:
             if re.search(pattern, prompt_text, re.IGNORECASE):
                 findings.append(
                     Finding(
-                        rule_id=rule_id,
-                        name=name,
-                        severity=severity,
-                        message=f"{prefix}: {desc}",
-                        remediation=remediation,
+                        rule_id="AISEC-019",
+                        name="Data Leakage via Embeddings",
+                        severity="medium",
+                        message=f"Potential embedding data leak risk: {desc}",
+                        remediation="Restrict who can read raw embeddings.",
                     )
                 )
 

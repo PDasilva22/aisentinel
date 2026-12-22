@@ -61,7 +61,7 @@ def validate_guardrails(
         return []
 
     web_apps: list[tuple[str, int]] = []
-    for path, relative_path in iter_files(project_path, {".py"}, exclude):
+    for path, relative_path in iter_files(project_path, {".py", ".ipynb"}, exclude):
         content = read_text(path)
         if content is None:
             continue

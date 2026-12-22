@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import re
+import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -27,15 +28,31 @@ from aisentinel.scanner import Finding, Rule, ScanResult
 from aisentinel.scanner._files import (
     imports_ai_library,
     is_env_file,
+    is_python,
+    is_test_file,
     iter_files,
     line_of,
     read_text,
 )
+from aisentinel.scanner.agent_config import (
+    INSTRUCTION_NAMES,
+    find_hidden_text,
+    is_agent_config,
+    is_instruction_file,
+    scan_agent_config,
+)
 from aisentinel.scanner.config_scanner import CONFIG_SUFFIXES, scan_config
+from aisentinel.scanner.flow import (
+    calls_model_server,
+    dotted_name,
+    find_flows,
+    string_constants,
+)
 from aisentinel.scanner.prompt_scanner import find_injections
 
 SCAN_EXTENSIONS = {
     ".py",
+    ".ipynb",
     ".yaml",
     ".yml",
     ".json",
@@ -48,6 +65,7 @@ SCAN_EXTENSIONS = {
     ".go",
     ".rs",
     ".md",
+    ".mdc",
     ".txt",
     ".prompt",
     ".cfg",
@@ -111,9 +129,27 @@ _UNPICKLERS = {
     "joblib.load",
 }
 _WORTH_PARSING = re.compile(
-    r"\bverify\s*=|trust_remote_code|dangerous_deserialization|torch"
+    r"\bverify\s*=|from_pretrained|hf_hub|snapshot_download|trust_remote_code|dangerous_deserialization|torch"
     r"|pickle|dill|joblib"
 )
+_FLOW_TEXT = {
+    "AISEC-001": (
+        "User Input in System Prompt",
+        "Send user text in its own user message, never inside the system prompt.",
+    ),
+    "AISEC-005": (
+        "Improper Output Handling",
+        "Treat model output as untrusted: parse it, validate it and escape it.",
+    ),
+    "AISEC-006": (
+        "Excessive Agency",
+        "Give the agent narrow tools and ask a person before actions that matter.",
+    ),
+    "AISEC-010": (
+        "Unbounded Consumption",
+        "Limit the number of steps or the time.",
+    ),
+}
 _MODEL_WORDS = re.compile(r"model|weight|checkpoint|classifier|\.pkl", re.IGNORECASE)
 
 
@@ -133,10 +169,16 @@ def scan_directory(
     result = ScanResult(target=str(path))
     rule_ids = {r.id for r in rules}
 
-    for file_path, relative_path in iter_files(path, SCAN_EXTENSIONS, exclude):
+    for file_path, relative_path in iter_files(
+        path, SCAN_EXTENSIONS, exclude, INSTRUCTION_NAMES
+    ):
         content = read_text(file_path)
         if content is None:
+            result.skipped.append(relative_path)
             continue
+        if is_python(file_path) and _parse(content) is None:
+            # Still checked line by line, but not its syntax tree.
+            result.skipped.append(relative_path)
         result.scanned_files += 1
         result.findings.extend(_scan_file(file_path, relative_path, content, rules))
 
@@ -184,10 +226,21 @@ def _scan_file(
                 )
             )
 
-    if suffix == ".py":
+    if "AISEC-029" in rule_ids and (
+        is_instruction_file(relative_path) or is_agent_config(relative_path)
+    ):
+        findings.extend(find_hidden_text(content, relative_path))
+
+    if "AISEC-028" in rule_ids and (
+        is_agent_config(relative_path)
+        or (suffix == ".json" and '"mcpServers"' in content)
+    ):
+        findings.extend(scan_agent_config(content, relative_path))
+
+    if is_python(file_path):
         findings.extend(_scan_python(content, relative_path, rule_ids))
 
-    if is_config or suffix == ".py":
+    if is_config or is_python(file_path):
         findings.extend(scan_config(content, rules, location=relative_path))
 
     return findings
@@ -221,11 +274,13 @@ def _find_secrets(content: str, relative_path: str, is_config: bool) -> list[Fin
                 "Hardcoded API key" if is_key else "Hardcoded secret",
             )
 
+    # Passwords in tests are nearly always made up. A provider's key may be real.
+    secret_severity = "low" if is_test_file(relative_path) else "high"
     return [
         Finding(
             rule_id="AISEC-011",
             name="Hardcoded Secret",
-            severity="high",
+            severity="high" if "API key" in desc else secret_severity,
             message=f"{desc} found in {relative_path}",
             location=relative_path,
             line=line,
@@ -238,9 +293,12 @@ def _find_secrets(content: str, relative_path: str, is_config: bool) -> list[Fin
 def _find_stored_injections(
     content: str, relative_path: str, suffix: str
 ) -> list[Finding]:
-    # Text in a prompt file reaches the model. In code or documentation it is
+    # Text in a prompt or agent file reaches the model. In code or documentation it is
     # more often a test, a filter or an example, so it should not block a build.
-    severity = "high" if suffix in PROMPT_SUFFIXES else "medium"
+    if suffix in PROMPT_SUFFIXES or is_instruction_file(relative_path):
+        severity = "high"
+    else:
+        severity = "low" if is_test_file(relative_path) else "medium"
     lines = {line_of(content, offset) for offset, _ in find_injections(content)}
     return [
         Finding(
@@ -289,14 +347,29 @@ def _scan_python(content: str, relative_path: str, rule_ids: set[str]) -> list[F
                 )
             )
 
-    # Parsing is slow, so skip the files that cannot match.
-    if not rule_ids & {"AISEC-022", "AISEC-027"} or not _WORTH_PARSING.search(content):
+    if not (uses_ai or calls_model_server(content) or _WORTH_PARSING.search(content)):
         return findings
-    try:
-        tree = ast.parse(content)
-    except (SyntaxError, ValueError, RecursionError):
+    tree = _parse(content)
+    if tree is None:
         return findings
 
+    if uses_ai or calls_model_server(content):
+        for flow in find_flows(tree):
+            if flow.rule_id in rule_ids:
+                name, remediation = _FLOW_TEXT[flow.rule_id]
+                findings.append(
+                    Finding(
+                        rule_id=flow.rule_id,
+                        name=name,
+                        severity=flow.severity,
+                        message=f"{flow.message} in {relative_path}",
+                        location=relative_path,
+                        line=flow.line,
+                        remediation=remediation,
+                    )
+                )
+
+    strings = string_constants(tree)
     lines = content.splitlines()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -316,9 +389,21 @@ def _scan_python(content: str, relative_path: str, rule_ids: set[str]) -> list[F
                         remediation="Load weights from safetensors and pin the model revision.",
                     )
                 )
+        if "AISEC-012" in rule_ids and _is_unpinned(node, strings):
+            findings.append(
+                Finding(
+                    rule_id="AISEC-012",
+                    name="Unpinned Model Source",
+                    severity="low",
+                    message=f"Model downloaded without a pinned revision in {relative_path}",
+                    location=relative_path,
+                    line=node.lineno,
+                    remediation="Pass revision= with a commit hash.",
+                )
+            )
         if (
             "AISEC-027" in rule_ids
-            and _dotted_name(node.func).startswith(("requests.", "httpx."))
+            and dotted_name(node.func).startswith(("requests.", "httpx."))
             and _keyword(node, "verify") is False
         ):
             findings.append(
@@ -327,14 +412,39 @@ def _scan_python(content: str, relative_path: str, rule_ids: set[str]) -> list[F
     return findings
 
 
-def _dotted_name(node: ast.expr) -> str:
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if isinstance(node, ast.Name):
-        parts.append(node.id)
-    return ".".join(reversed(parts))
+_DOWNLOADERS = {"from_pretrained", "snapshot_download", "hf_hub_download"}
+# "owner/model", or one of the first models, which have no owner
+_HUB_ID = re.compile(
+    r"[\w-][\w.-]*/[\w.-]+|(?:distil|al|ro)?bert(?:a)?-[\w.-]+|(?:distil)?gpt2(?:-\w+)?"
+    r"|t5-[\w-]+|xlm-[\w-]+"
+)
+
+
+def _is_unpinned(call: ast.Call, strings: dict[str, str]) -> bool:
+    """A model of the Hub, written in the file, fetched without a revision."""
+    if dotted_name(call.func).rpartition(".")[2] not in _DOWNLOADERS:
+        return False
+    keywords = {k.arg: k.value for k in call.keywords}
+    source = call.args[0] if call.args else keywords.get("repo_id")
+    name = None
+    if isinstance(source, ast.Constant):
+        name = source.value
+    elif isinstance(source, ast.Name):
+        name = strings.get(source.id)
+    return (
+        isinstance(name, str)
+        and _HUB_ID.fullmatch(name) is not None
+        and not {"revision", None} & set(keywords)  # None is **kwargs
+    )
+
+
+def _parse(content: str) -> ast.Module | None:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # invalid escapes in scanned code
+            return ast.parse(content)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
 
 
 def _keyword(call: ast.Call, name: str) -> object:
@@ -354,7 +464,7 @@ def _unsafe_model_load(
     if _keyword(call, "allow_dangerous_deserialization") is True:
         return "high", "Dangerous deserialization allowed"
 
-    name = _dotted_name(call.func)
+    name = dotted_name(call.func)
     if name == "torch.load":
         weights_only = _keyword(call, "weights_only")
         if weights_only is False:

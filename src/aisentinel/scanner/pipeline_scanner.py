@@ -28,6 +28,7 @@ from aisentinel.scanner import Finding, Rule
 from aisentinel.scanner._files import (
     imports_ai_library,
     is_ai_config,
+    is_python,
     iter_files,
     line_of,
     read_text,
@@ -92,11 +93,17 @@ CONFIG_CHECKS: dict[str, tuple[Callable[[object], bool], str, str]] = {
     "moderation": (_is_false, "Moderation disabled", "high"),
     "input_validation": (_is_false, "Input validation disabled", "high"),
     "output_filtering": (_is_false, "Output filtering disabled", "high"),
+    "auto_approve": (_is_true, "Agent actions approved automatically", "medium"),
     "disable_safety": (_is_true, "Safety disabled", "critical"),
     "trust_remote_code": (_is_true, "Remote model code trusted", "high"),
     "allow_dangerous_code": (_is_true, "Code execution enabled", "critical"),
     "allow_code_execution": (_is_true, "Code execution enabled", "critical"),
 }
+
+
+# `rails: {input: {enabled: false}}`: sections where "enabled" is about safety
+_SAFETY_SECTIONS = {"rails", "guardrails", "safety", "moderation", "content_filter"}
+_SAFETY_SECTIONS |= {"input_validation", "output_filtering"}
 
 
 def scan_pipeline(
@@ -116,12 +123,12 @@ def scan_pipeline(
         return []
 
     findings: list[Finding] = []
-    suffixes = {".py", ".yaml", ".yml", ".json"}
+    suffixes = {".py", ".ipynb", ".yaml", ".yml", ".json"}
     for path, relative_path in iter_files(project_path, suffixes, exclude):
         content = read_text(path)
         if content is None:
             continue
-        if path.suffix.lower() == ".py":
+        if is_python(path):
             findings.extend(_scan_python(content, relative_path))
         elif path.suffix.lower() in suffixes and is_ai_config(content):
             findings.extend(_scan_config(content, relative_path))
@@ -156,20 +163,24 @@ def _scan_config(content: str, location: str) -> Iterator[Finding]:
     except (yaml.YAMLError, RecursionError):
         return
 
-    pending = [node for node in documents if node is not None]
+    # (node, whether it is inside a safety section)
+    pending = [(node, False) for node in documents if node is not None]
     seen: set[int] = set()
     constructor = yaml.SafeLoader("")
     while pending:
-        node = pending.pop()
+        node, in_safety = pending.pop()
         if id(node) in seen:  # anchors can make the graph cyclic
             continue
         seen.add(id(node))
         if isinstance(node, yaml.SequenceNode):
-            pending.extend(node.value)
+            pending.extend((item, in_safety) for item in node.value)
         elif isinstance(node, yaml.MappingNode):
             for key, value in node.value:
-                pending.append(value)
-                check = CONFIG_CHECKS.get(str(key.value).lower())
+                name = str(key.value).lower()
+                pending.append((value, in_safety or name in _SAFETY_SECTIONS))
+                check = CONFIG_CHECKS.get(name)
+                if in_safety and name == "enabled":
+                    check = (_is_false, "Safety check disabled", "high")
                 if check is None or not isinstance(value, yaml.ScalarNode):
                     continue
                 matches, desc, severity = check

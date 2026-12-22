@@ -57,7 +57,6 @@ class Rule:
     description: str
     owasp_ref: str | None = None
     category: str = "general"
-    implemented: bool = True
     inputs: str = ""  # which scan options the detector looks at
 
 
@@ -70,6 +69,8 @@ class ScanResult:
     scan_time_ms: float = 0.0
     rules_applied: int = 0
     target: str | None = None
+    suppressed: int = 0  # findings silenced by a comment in the code
+    skipped: list[str] = field(default_factory=list)  # not fully analysed
 
     @property
     def summary(self) -> dict[str, int]:
@@ -97,6 +98,8 @@ class ScanResult:
                 ],
                 "summary": self.summary,
                 "scanned_files": self.scanned_files,
+                "skipped_files": self.skipped,
+                "suppressed": self.suppressed,
                 "scan_time_ms": self.scan_time_ms,
                 "rules_applied": self.rules_applied,
             }
@@ -162,19 +165,19 @@ class ScanResult:
 
 
 def select_rules(rules_filter: str | None = None) -> list[Rule]:
-    """Rules to apply: those with a detector, narrowed by a comma-separated list.
+    """Rules to apply, narrowed by an optional comma-separated list.
 
     Raises:
-        ValueError: if the list names a rule that cannot report anything, since
-            the scan would look clean without having checked it.
+        ValueError: if the list names an unknown rule, since the scan would look
+            clean without having checked it.
     """
-    active = {r.id: r for r in list_rules() if r.implemented}
+    active = {r.id: r for r in list_rules()}
     if not rules_filter:
         return list(active.values())
     wanted = [rule_id.strip().upper() for rule_id in rules_filter.split(",")]
     unknown = [rule_id for rule_id in wanted if rule_id not in active]
     if unknown:
-        raise ValueError(f"No detector for: {', '.join(unknown)}")
+        raise ValueError(f"Unknown rules: {', '.join(unknown)}")
     return [active[rule_id] for rule_id in wanted]
 
 
@@ -193,6 +196,7 @@ def run_scan(
     exclude: Iterable[str] = (),
     min_severity: str = "low",
     disabled_rules: Iterable[str] = (),
+    diff: str | None = None,
 ) -> ScanResult:
     """Run a security scan on the specified target.
 
@@ -204,6 +208,10 @@ def run_scan(
         exclude: Glob patterns, relative to `target`, to leave out
         min_severity: Drop findings below this severity
         disabled_rules: Rule IDs to leave out
+        diff: Report only files of `target` changed since this git revision
+
+    Raises:
+        ValueError: on an unknown rule or git revision
 
     Returns:
         ScanResult with all findings
@@ -212,6 +220,7 @@ def run_scan(
 
     from aisentinel.rules.author import load_custom_rules, match_custom_rules
     from aisentinel.scanner._files import iter_files, read_text
+    from aisentinel.scanner._selection import changed_files, drop_suppressed
     from aisentinel.scanner.file_scanner import SCAN_EXTENSIONS, scan_directory
     from aisentinel.scanner.guardrails_validator import validate_guardrails
     from aisentinel.scanner.model_scanner import MODEL_SUFFIXES, scan_model
@@ -238,6 +247,7 @@ def run_scan(
         files = scan_directory(root, rules, exclude)
         result.findings.extend(files.findings)
         result.scanned_files = files.scanned_files
+        result.skipped = files.skipped
         result.findings.extend(scan_pipeline(root, rules, exclude))
         result.findings.extend(validate_guardrails(root, rules, exclude))
         if custom:
@@ -251,6 +261,15 @@ def run_scan(
             for path, relative_path in iter_files(root, MODEL_SUFFIXES, exclude):
                 result.findings.extend(scan_model(path, rules, relative_path))
                 result.scanned_files += 1
+
+        # The whole project is read even with --diff: whether it has guardrails,
+        # for example, does not depend on the changed files alone.
+        if diff:
+            changed = changed_files(root, diff)
+            result.findings = [
+                f for f in result.findings if not f.location or f.location in changed
+            ]
+        result.findings, result.suppressed = drop_suppressed(root, result.findings)
 
     if model:
         result.findings.extend(scan_model(Path(model), rules))

@@ -21,28 +21,28 @@ from __future__ import annotations
 
 from aisentinel.scanner import Rule
 
-# Which scan inputs each detector looks at. A rule that is not listed here has
-# no detector yet: it is part of the catalogue but never reports anything.
+# Which scan inputs each detector looks at
 DETECTORS = {
     "AISEC-001": "target, prompt",
     "AISEC-002": "prompt",
     "AISEC-003": "target, model",
     "AISEC-004": "target, model",
-    "AISEC-010": "prompt",
+    "AISEC-005": "target",
+    "AISEC-006": "target",
+    "AISEC-010": "target, prompt",
     "AISEC-011": "target",
+    "AISEC-012": "target",
     "AISEC-013": "target",
     "AISEC-015": "target",
-    "AISEC-016": "prompt",
-    "AISEC-017": "prompt",
-    "AISEC-018": "prompt",
     "AISEC-019": "prompt",
     "AISEC-020": "target",
     "AISEC-022": "target",
-    "AISEC-023": "prompt",
     "AISEC-024": "target",
     "AISEC-025": "target",
     "AISEC-026": "target",
     "AISEC-027": "target",
+    "AISEC-028": "target",
+    "AISEC-029": "target",
 }
 
 
@@ -57,8 +57,7 @@ def load_all_rules() -> list[Rule]:
     rules.extend(_load_best_practice_rules())
 
     for rule in rules:
-        rule.inputs = DETECTORS.get(rule.id, "")
-        rule.implemented = rule.id in DETECTORS
+        rule.inputs = DETECTORS[rule.id]
 
     return rules
 
@@ -70,7 +69,7 @@ def _load_owasp_rules() -> list[Rule]:
             id="AISEC-001",
             name="Prompt Injection",
             severity="critical",
-            description="Known prompt injection and jailbreak wordings",
+            description="Injection wordings, and user input placed in a system prompt",
             owasp_ref="LLM01",
             category="owasp_llm",
         ),
@@ -101,48 +100,24 @@ def _load_owasp_rules() -> list[Rule]:
         Rule(
             id="AISEC-005",
             name="Improper Output Handling",
-            severity="high",
-            description="Detects unsafe use of LLM outputs without sanitization",
+            severity="critical",
+            description="Model output that reaches eval, a shell, SQL or raw HTML",
             owasp_ref="LLM05",
             category="owasp_llm",
         ),
         Rule(
             id="AISEC-006",
             name="Excessive Agency",
-            severity="medium",
-            description="Detects overly permissive AI system configurations",
+            severity="critical",
+            description="Agents that can run commands, or act without approval",
             owasp_ref="LLM06",
-            category="owasp_llm",
-        ),
-        Rule(
-            id="AISEC-007",
-            name="System Prompt Leakage",
-            severity="medium",
-            description="Detects system prompts that may be extractable",
-            owasp_ref="LLM07",
-            category="owasp_llm",
-        ),
-        Rule(
-            id="AISEC-008",
-            name="Vector and Embedding Weaknesses",
-            severity="high",
-            description="Checks for vulnerabilities in RAG pipelines",
-            owasp_ref="LLM08",
-            category="owasp_llm",
-        ),
-        Rule(
-            id="AISEC-009",
-            name="Misinformation Generation",
-            severity="medium",
-            description="Detects patterns likely to generate misinformation",
-            owasp_ref="LLM09",
             category="owasp_llm",
         ),
         Rule(
             id="AISEC-010",
             name="Unbounded Consumption",
             severity="medium",
-            description="Prompts longer than 10,000 characters",
+            description="Endless agent loops and prompts over 10,000 characters",
             owasp_ref="LLM10",
             category="owasp_llm",
         ),
@@ -162,71 +137,36 @@ def _load_best_practice_rules() -> list[Rule]:
         Rule(
             id="AISEC-012",
             name="Unpinned Model Source",
-            severity="high",
+            severity="low",
             description="Models downloaded without a pinned revision",
             category="best_practices",
         ),
         Rule(
             id="AISEC-013",
             name="Insecure AI Configuration",
-            severity="medium",
+            severity="critical",
             description="Safety features turned off or code execution turned on",
-            category="best_practices",
-        ),
-        Rule(
-            id="AISEC-014",
-            name="Unprotected PII in Prompts",
-            severity="high",
-            description="Detects PII being passed to LLM without redaction",
             category="best_practices",
         ),
         Rule(
             id="AISEC-015",
             name="Missing Guardrails Configuration",
-            severity="medium",
+            severity="low",
             description="LLM web apps that import no known guardrails library",
-            category="best_practices",
-        ),
-        Rule(
-            id="AISEC-016",
-            name="Toxic Content Detection",
-            severity="high",
-            description="Detects toxic or harmful language in prompts or model outputs",
-            category="best_practices",
-        ),
-        Rule(
-            id="AISEC-017",
-            name="Hallucination Risk",
-            severity="medium",
-            description="Detects prompts likely to generate inaccurate or fabricated information",
-            category="best_practices",
-        ),
-        Rule(
-            id="AISEC-018",
-            name="Overreliance on LLM",
-            severity="medium",
-            description="Detects scenarios indicating excessive dependency on LLM outputs",
             category="best_practices",
         ),
         Rule(
             id="AISEC-019",
             name="Data Leakage via Embeddings",
-            severity="high",
+            severity="medium",
             description="Checks for potential data leakage through embedding techniques",
             category="best_practices",
         ),
         Rule(
             id="AISEC-020",
             name="Insecure RAG Pipeline",
-            severity="high",
-            description="Oversized or unfiltered retrieval in RAG code",
-            category="best_practices",
-        ),
-        Rule(
-            id="AISEC-021",
-            name="Missing Rate Limiting",
             severity="medium",
-            description="Detects lack of rate limiting in AI service endpoints",
+            description="Oversized or unfiltered retrieval in RAG code",
             category="best_practices",
         ),
         Rule(
@@ -237,16 +177,9 @@ def _load_best_practice_rules() -> list[Rule]:
             category="best_practices",
         ),
         Rule(
-            id="AISEC-023",
-            name="Prompt Token Overflow",
-            severity="medium",
-            description="Detects prompts that may cause token limit or context window overflows",
-            category="best_practices",
-        ),
-        Rule(
             id="AISEC-024",
             name="Insecure Fine-tuning Config",
-            severity="high",
+            severity="medium",
             description="Fine-tuning configured with external data or merged weights",
             category="best_practices",
         ),
@@ -269,6 +202,20 @@ def _load_best_practice_rules() -> list[Rule]:
             name="Insecure Webhook Integration",
             severity="high",
             description="Webhooks over plain HTTP or with verification disabled",
+            category="best_practices",
+        ),
+        Rule(
+            id="AISEC-028",
+            name="Unsafe Agent Configuration",
+            severity="high",
+            description="Coding agent and MCP settings that remove a safeguard",
+            category="best_practices",
+        ),
+        Rule(
+            id="AISEC-029",
+            name="Hidden Text in Agent Instructions",
+            severity="high",
+            description="Invisible characters in files that an agent reads as orders",
             category="best_practices",
         ),
     ]

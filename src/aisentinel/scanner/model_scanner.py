@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pickletools
+import re
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,7 +33,7 @@ from aisentinel.scanner import Finding, Rule
 SAFE_FORMATS = {".safetensors", ".gguf", ".onnx"}
 # Formats that are, or may be, a Python pickle
 PICKLE_FORMATS = {".pt", ".pth", ".bin", ".ckpt", ".pkl", ".pickle", ".joblib"}
-MODEL_SUFFIXES = SAFE_FORMATS | PICKLE_FORMATS
+MODEL_SUFFIXES = SAFE_FORMATS | PICKLE_FORMATS | {".keras"}
 SUSPICIOUS_EXTENSIONS = {".exe", ".dll", ".so", ".dylib", ".sh", ".bat", ".cmd"}
 
 EXECUTABLE_MAGIC = {
@@ -61,6 +62,16 @@ DANGEROUS_MODULES = {
     "code",
     "pdb",
     "timeit",
+    "cProfile",
+    "profile",
+    "bdb",
+    "pip",
+    "requests",
+    "urllib",
+    "http",
+    "aiohttp",
+    "multiprocessing",
+    "asyncio",
 }
 DANGEROUS_BUILTINS = {"eval", "exec", "compile", "getattr", "open", "__import__"}
 
@@ -152,6 +163,15 @@ def scan_model(
             "Prefer safetensors, or load with torch.load(weights_only=True).",
         )
 
+    if ext == ".keras" and _has_lambda_layer(model_path):
+        report(
+            "AISEC-004",
+            "Code in Keras Lambda Layer",
+            "high",
+            "Keras model has a Lambda layer, which carries Python code",
+            "Review the layer, and load the model only with safe_mode=True.",
+        )
+
     if ext in SUSPICIOUS_EXTENSIONS:
         report(
             "AISEC-003",
@@ -179,8 +199,19 @@ def scan_model(
     return findings
 
 
+def _has_lambda_layer(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            config = archive.read("config.json")
+    except (zipfile.BadZipFile, KeyError, NotImplementedError, RuntimeError):
+        return False
+    return re.search(rb'"class_name"\s*:\s*"Lambda"', config) is not None
+
+
 def _has_valid_format(path: Path, ext: str, header: bytes) -> bool:
     """Check the header of the formats that have a recognisable one."""
+    if ext == ".keras":
+        return zipfile.is_zipfile(path)
     if ext == ".gguf":
         return header.startswith(b"GGUF")
     if ext == ".safetensors":

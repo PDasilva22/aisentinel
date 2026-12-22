@@ -13,7 +13,15 @@ class TestRules:
     def test_has_owasp_rules(self):
         rules = load_all_rules()
         owasp_rules = [r for r in rules if r.owasp_ref]
-        assert len(owasp_rules) >= 10  # OWASP LLM Top 10
+        assert {r.owasp_ref for r in owasp_rules} == {
+            "LLM01",
+            "LLM02",
+            "LLM03",
+            "LLM04",
+            "LLM05",
+            "LLM06",
+            "LLM10",
+        }
 
     def test_rules_have_required_fields(self):
         rules = load_all_rules()

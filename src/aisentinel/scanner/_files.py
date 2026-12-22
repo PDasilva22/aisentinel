@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 from collections.abc import Iterable, Iterator
@@ -48,7 +49,8 @@ _AI_PACKAGES = (
     r"openai|anthropic|cohere|mistralai|ollama|litellm|groq|google\.generativeai|"
     r"google\.genai|vertexai|langchain\w*|langgraph|llama_index|haystack|"
     r"semantic_kernel|autogen\w*|crewai|transformers|diffusers|torch|"
-    r"sentence_transformers|vllm|llama_cpp"
+    r"sentence_transformers|vllm|llama_cpp|huggingface_hub|mcp|fastmcp|agents|"
+    r"smolagents|pydantic_ai"
 )
 _AI_IMPORT = re.compile(rf"^\s*(?:from|import)\s+(?:{_AI_PACKAGES})\b", re.MULTILINE)
 _AI_CONFIG = re.compile(
@@ -75,15 +77,19 @@ def is_excluded(relative_path: str, patterns: Iterable[str]) -> bool:
 
 
 def iter_files(
-    root: Path, suffixes: set[str], exclude: Iterable[str] = ()
+    root: Path,
+    suffixes: set[str],
+    exclude: Iterable[str] = (),
+    names: Iterable[str] = (),
 ) -> Iterator[tuple[Path, str]]:
-    """Yield (path, path relative to root) for files with one of `suffixes`.
+    """Yield (path, path relative to root) for files with one of `suffixes` or `names`.
 
     Skipped directories are only looked up below `root`, so a project that
     itself lives under a directory called "build" is still scanned. When `root`
     is a file it is yielded whatever its suffix: the user asked for it by name.
     """
     exclude = tuple(exclude)
+    names = set(names)
     if root.is_file():
         yield root, root.name
         return
@@ -92,8 +98,10 @@ def iter_files(
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for filename in sorted(filenames):
             path = Path(dirpath, filename)
-            if path.suffix.lower() not in suffixes and not (
-                ".env" in suffixes and is_env_file(path)
+            if (
+                path.suffix.lower() not in suffixes
+                and filename not in names
+                and not (".env" in suffixes and is_env_file(path))
             ):
                 continue
             relative = path.relative_to(root).as_posix()
@@ -102,13 +110,54 @@ def iter_files(
 
 
 def read_text(path: Path) -> str | None:
-    """Return the file's text, or None if it is unreadable or too large."""
+    """Return the file's text, or None if it is unreadable or too large.
+
+    A notebook is returned as the Python of its code cells, each line at the
+    line number it has in the file.
+    """
     try:
         if path.stat().st_size > MAX_TEXT_BYTES:
             return None
-        return path.read_text(encoding="utf-8", errors="ignore")
+        text = path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return None
+    return _notebook_code(text) if path.suffix.lower() == ".ipynb" else text
+
+
+def _notebook_code(text: str) -> str | None:
+    try:
+        cells = json.loads(text)["cells"]
+        sources = [c["source"] for c in cells if c["cell_type"] == "code"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+
+    lines = [""] * (text.count("\n") + 1)
+    position = 0
+    for source in sources:
+        if isinstance(source, str):
+            source = source.splitlines(keepends=True)
+        for line in source:
+            for encoded in (json.dumps(line, ensure_ascii=False), json.dumps(line)):
+                found = text.find(encoded, position)
+                if found >= 0:
+                    position = found + len(encoded)
+                    code = line.rstrip("\n")
+                    # Shell and magic lines are not Python.
+                    if not code.lstrip().startswith(("%", "!")):
+                        lines[text.count("\n", 0, found)] = code
+                    break
+    return "\n".join(lines)
+
+
+def is_test_file(relative_path: str) -> bool:
+    *folders, name = Path(relative_path).parts
+    return bool({"test", "tests", "__tests__", "e2e", "fixtures"} & set(folders)) or (
+        re.search(r"^test_|_test\.|\.test\.|\.spec\.|^conftest\.", name) is not None
+    )
+
+
+def is_python(path: Path) -> bool:
+    return path.suffix.lower() in {".py", ".ipynb"}
 
 
 def line_of(content: str, offset: int) -> int:

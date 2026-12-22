@@ -39,7 +39,7 @@ class TestConfig:
     def test_example_file_is_valid(self):
         example = Path(__file__).parents[2] / "aisentinel.example.yaml"
         config = load_config(example, strict=True)
-        assert config["rules"]["disabled"] == ["AISEC-017"]
+        assert config["rules"]["disabled"] == ["AISEC-015"]
 
     @pytest.mark.parametrize(
         "text",
