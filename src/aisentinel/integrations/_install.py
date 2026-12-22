@@ -17,8 +17,10 @@
 
 """How the generated pipelines install AISentinel."""
 
+from aisentinel import __version__
+
 # AISentinel is not on PyPI. An archive works in images without git.
 INSTALL_TARGET = (
-    "https://github.com/PDasilva22/aisentinel/archive/refs/heads/main.tar.gz"
+    f"https://github.com/PDasilva22/aisentinel/archive/refs/tags/v{__version__}.tar.gz"
 )
 INSTALL_COMMAND = f"pip install {INSTALL_TARGET}"

@@ -239,7 +239,8 @@ def run_scan(
     custom = [] if rules_filter else load_custom_rules()
     custom = [r for r in custom if r.id not in disabled]
 
-    result = ScanResult(target=target or prompt or model)
+    # The prompt itself is left out of the report: it may hold a secret.
+    result = ScanResult(target=target or ("prompt" if prompt else model))
     result.rules_applied = len(rules) + len(custom)
 
     if prompt:

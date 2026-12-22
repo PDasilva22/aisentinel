@@ -28,6 +28,21 @@ def test_version(cli):
     assert __version__ in cli("--version").output
 
 
+def test_readme_installs_this_version():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"aisentinel.git@v{__version__}\n" in readme
+    assert readme.count(f"aisentinel-scan@v{__version__}\n") == 2
+
+
+@pytest.mark.parametrize("output", ["terminal", "json", "sarif"])
+def test_reports_never_contain_the_secret(cli, tmp_path, output):
+    (tmp_path / "app.py").write_text('API_KEY = "abcd1234secretvalue"\n')
+    for options in (("-t", tmp_path), ("-p", "password: abcd1234secretvalue")):
+        result = cli("scan", *options, "-o", output)
+        assert result.exit_code == 1
+        assert "secretvalue" not in result.output
+
+
 def test_examples(cli):
     result = cli("scan", "--target", VULNERABLE)
     assert result.exit_code == 1

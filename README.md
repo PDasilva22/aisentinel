@@ -25,7 +25,7 @@ sends your code anywhere.
 AISentinel is not on PyPI. Install it from GitHub (Python 3.11 or later):
 
 ```bash
-pip install git+https://github.com/PDasilva22/aisentinel.git
+pip install git+https://github.com/PDasilva22/aisentinel.git@v0.9.0
 ```
 
 ```bash
@@ -279,7 +279,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: PDasilva22/aisentinel/.github/actions/aisentinel-scan@main
+      - uses: PDasilva22/aisentinel/.github/actions/aisentinel-scan@v0.9.0
         with:
           fail-on: high
           output: sarif
@@ -291,7 +291,7 @@ To report only the files a pull request changes, fetch the history and set `diff
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: PDasilva22/aisentinel/.github/actions/aisentinel-scan@main
+      - uses: PDasilva22/aisentinel/.github/actions/aisentinel-scan@v0.9.0
         with:
           diff: origin/${{ github.base_ref }}
 ```
@@ -383,6 +383,10 @@ Detectors live in `src/aisentinel/scanner/` and the rule catalogue in
 `src/aisentinel/rules/`. When you change a detector, add samples to
 `benchmarks/cases.yaml`, never to `heldout.yaml`. There is a walkthrough of the examples
 in [examples/DEMO.md](examples/DEMO.md).
+
+## Security
+
+To report a vulnerability in AISentinel itself, follow [SECURITY.md](SECURITY.md).
 
 ## License
 

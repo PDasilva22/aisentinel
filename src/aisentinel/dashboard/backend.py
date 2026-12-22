@@ -106,7 +106,7 @@ def api_scan(request: ScanRequest) -> JSONResponse:
         counts = result.summary
 
     record = {
-        "target": request.target or request.prompt or "attack library",
+        "target": request.target or ("prompt" if request.prompt else "attack library"),
         "scan_type": request.scan_type,
         "timestamp": datetime.now(UTC).isoformat(),
         "findings_count": sum(counts.values()),
