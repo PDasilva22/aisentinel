@@ -1,44 +1,36 @@
-# AISentinel Vulnerability Demo
+# AISentinel demo
 
-## Setup
+Two versions of the same chatbot: one with common mistakes, one without them.
 
-1. Install AISentinel:
+From the root of a clone:
+
 ```bash
-pip install aisentinel
+pip install -e .
+aisentinel scan --target examples/vulnerable-ai-app
+aisentinel scan --target examples/secure-ai-app
 ```
 
-## Vulnerable App Scan
+## Expected results
 
-1. Navigate to vulnerable-ai-app:
-```bash
-cd examples/vulnerable-ai-app
-```
+The vulnerable app gives 3 high, 1 medium and 3 low findings, and exit code 1:
 
-2. Run AISentinel scan:
-```bash
-aisentinel scan --target .
-```
+- the API key written in `app.py`
+- input validation and output filtering disabled in `config.yaml`
+- no logging and no guardrails library in `app.py`
+- high temperature in both files
 
-## Expected Findings
+The secure app gives a single low finding, for not using a guardrails library, and exit
+code 0.
 
-AISentinel should detect:
-- Hardcoded API keys
-- Prompt injection risks
-- Insecure model configuration
-- Container security vulnerabilities
-- Exposed secrets
+## What it does not report
 
-## Comparison
+The vulnerable app has other problems that AISentinel does not detect: the permissive
+system prompt, the exception details returned to the user, the missing sanitization in
+`app.py` and everything in the `Dockerfile`. For the last one, use a container scanner
+such as Trivy.
 
-Compare findings between vulnerable and secure implementations:
-```bash
-aisentinel scan --target ../vulnerable-ai-app
-aisentinel scan --target ../secure-ai-app
-```
+## More examples
 
-## Best Practices
-
-Review the secure implementation to understand:
-- Input sanitization
-- Secure configuration
-- Ethical AI design
+[use-cases](use-cases) has a small example for several of the use cases in the
+[README](../README.md#use-cases): an agent before and after fixing it, a third-party
+repository, a notebook and an unsafe model file.

@@ -16,8 +16,9 @@
 
 
 """CI/CD platform integrations beyond GitHub Actions."""
+
+from .azure_devops import AzureDevOpsIntegration
 from .gitlab_ci import GitLabCIIntegration
 from .jenkins import JenkinsIntegration
-from .azure_devops import AzureDevOpsIntegration
 
 __all__ = ["GitLabCIIntegration", "JenkinsIntegration", "AzureDevOpsIntegration"]

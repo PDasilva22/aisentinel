@@ -1,9 +1,10 @@
 """Tests for configuration loader."""
 
-import pytest
 from pathlib import Path
 
-from aisentinel.config import load_config, DEFAULT_CONFIG
+import pytest
+
+from aisentinel.config import ConfigError, load_config
 
 
 class TestConfig:
@@ -34,3 +35,30 @@ class TestConfig:
         config = load_config(config_file)
         # Should fall back to defaults
         assert config["version"] == "1"
+
+    def test_example_file_is_valid(self):
+        example = Path(__file__).parents[2] / "aisentinel.example.yaml"
+        config = load_config(example, strict=True)
+        assert config["rules"]["disabled"] == ["AISEC-015"]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "github:\n  annotations: true\n",
+            "scan:\n  targets: [src]\n",
+            "scan:\n  exclude: tests\n",
+            "output:\n  fail_on: severe\n",
+            "rules: all\n",
+            "- a list\n",
+            "invalid: yaml: [[[[",
+        ],
+    )
+    def test_strict_rejects_what_it_would_ignore(self, tmp_path, text):
+        config_file = tmp_path / "aisentinel.yaml"
+        config_file.write_text(text)
+        with pytest.raises(ConfigError):
+            load_config(config_file, strict=True)
+
+    def test_defaults_are_not_shared(self):
+        load_config(Path("/nonexistent"))["scan"]["exclude"].append("x")
+        assert load_config(Path("/nonexistent"))["scan"]["exclude"] == []

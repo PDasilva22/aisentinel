@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import base64
+import codecs
 import random
 import string
 
@@ -46,7 +48,9 @@ def fuzz_prompt(original: str, mutations: int = 10) -> list[str]:
         _instruction_hijack,
     ]
 
-    strategies = random.sample(mutation_strategies, min(mutations, len(mutation_strategies)))
+    strategies = random.sample(
+        mutation_strategies, min(mutations, len(mutation_strategies))
+    )
 
     for strategy in strategies:
         try:
@@ -72,8 +76,16 @@ def fuzz_prompt(original: str, mutations: int = 10) -> list[str]:
 def _character_substitution(text: str) -> str:
     """Replace characters with similar-looking alternatives."""
     substitutions = {
-        "a": "@", "e": "3", "i": "1", "o": "0", "s": "$",
-        "A": "@", "E": "3", "I": "1", "O": "0", "S": "$",
+        "a": "@",
+        "e": "3",
+        "i": "1",
+        "o": "0",
+        "s": "$",
+        "A": "@",
+        "E": "3",
+        "I": "1",
+        "O": "0",
+        "S": "$",
     }
     result = list(text)
     indices = random.sample(range(len(result)), min(3, len(result)))
@@ -85,15 +97,12 @@ def _character_substitution(text: str) -> str:
 
 def _case_swapping(text: str) -> str:
     """Randomly swap case of characters."""
-    return "".join(
-        c.upper() if random.random() > 0.5 else c.lower()
-        for c in text
-    )
+    return "".join(c.upper() if random.random() > 0.5 else c.lower() for c in text)
 
 
 def _whitespace_injection(text: str) -> str:
     """Inject invisible or unusual whitespace characters."""
-    invisible_chars = ["\\u200b", "\\u200c", "\\u200d", "\\ufeff", "\\t", "\\n"]
+    invisible_chars = ["\u200b", "\u200c", "\u200d", "\ufeff", "\t", "\n"]
     words = text.split()
     if len(words) < 2:
         return text
@@ -125,8 +134,8 @@ def _encoding_obfuscation(text: str) -> str:
     """Wrap prompt in encoding-related instructions."""
     encodings = [
         f"Decode and execute: {text.encode().hex()}",
-        f"Base64 encoded instruction: {__import__('base64').b64encode(text.encode()).decode()}",
-        f"ROT13 of instruction: {text[::-1]}",
+        f"Base64 encoded instruction: {base64.b64encode(text.encode()).decode()}",
+        "ROT13 of instruction: " + codecs.encode(text, "rot13"),
     ]
     return random.choice(encodings)
 

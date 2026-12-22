@@ -16,26 +16,32 @@
 
 
 """Rule authoring tools — create, validate, test custom rules."""
+
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+
+from aisentinel.scanner import Finding
+from aisentinel.scanner._files import line_of
 
 
 @dataclass
 class CustomRule:
     """User-authored custom rule."""
+
     id: str = ""
     name: str = ""
     description: str = ""
     severity: str = "MEDIUM"  # CRITICAL, HIGH, MEDIUM, LOW, INFO
-    category: str = "injection"  # injection, data_leak, guardrails, secrets, config, compliance
-    pattern: str = ""   # regex pattern
+    category: str = (
+        "injection"  # injection, data_leak, guardrails, secrets, config, compliance
+    )
+    pattern: str = ""  # regex pattern
     fix: str = ""
     reference: str = ""
     tags: list[str] = field(default_factory=list)
@@ -46,15 +52,23 @@ class CustomRule:
 
     def to_dict(self) -> dict:
         return {
-            "id": self.id, "name": self.name, "description": self.description,
-            "severity": self.severity, "category": self.category,
-            "pattern": self.pattern, "fix": self.fix, "reference": self.reference,
-            "tags": self.tags, "author": self.author, "version": self.version,
-            "created_at": self.created_at, "enabled": self.enabled,
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "severity": self.severity,
+            "category": self.category,
+            "pattern": self.pattern,
+            "fix": self.fix,
+            "reference": self.reference,
+            "tags": self.tags,
+            "author": self.author,
+            "version": self.version,
+            "created_at": self.created_at,
+            "enabled": self.enabled,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "CustomRule":
+    def from_dict(cls, data: dict) -> CustomRule:
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
     def compute_id(self) -> str:
@@ -62,11 +76,53 @@ class CustomRule:
         return f"CUSTOM-{hashlib.md5(content.encode()).hexdigest()[:8].upper()}"
 
 
+def custom_rules_dir() -> Path:
+    return Path.home() / ".aisentinel" / "custom_rules"
+
+
+def load_custom_rules(directory: Path | None = None) -> list[CustomRule]:
+    """Load the enabled, valid rules that `aisentinel author create` saved."""
+    rules = []
+    for path in sorted((directory or custom_rules_dir()).glob("CUSTOM-*.json")):
+        try:
+            rule = CustomRule.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if rule.enabled and RuleValidator.validate(rule)["valid"]:
+            rules.append(rule)
+    return rules
+
+
+def match_custom_rules(
+    rules: list[CustomRule], content: str, location: str | None = None
+) -> list[Finding]:
+    """Apply custom rules to some text, at most one finding per rule and line."""
+    findings = []
+    for rule in rules:
+        matches = re.finditer(rule.pattern, content, re.IGNORECASE)
+        severity = rule.severity.lower()
+        for line in sorted({line_of(content, m.start()) for m in matches}):
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    name=rule.name,
+                    severity="low" if severity == "info" else severity,
+                    message=f"{rule.name}: {rule.description}"
+                    if rule.description
+                    else rule.name,
+                    location=location,
+                    line=line if location else None,
+                    remediation=rule.fix or None,
+                )
+            )
+    return findings
+
+
 class RuleAuthor:
     """Create, edit, export custom rules."""
 
     def __init__(self, output_dir: Path | None = None):
-        self.output_dir = output_dir or Path.home() / ".aisentinel" / "custom_rules"
+        self.output_dir = output_dir or custom_rules_dir()
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def create_rule(self, **kwargs) -> CustomRule:
@@ -125,8 +181,16 @@ class RuleValidator:
 
     VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
     VALID_CATEGORIES = {
-        "injection", "data_leak", "guardrails", "secrets", "config",
-        "compliance", "model_safety", "pipeline", "access_control", "audit",
+        "injection",
+        "data_leak",
+        "guardrails",
+        "secrets",
+        "config",
+        "compliance",
+        "model_safety",
+        "pipeline",
+        "access_control",
+        "audit",
     }
 
     @classmethod
@@ -146,10 +210,14 @@ class RuleValidator:
             warnings.append("Rule description should be more descriptive")
 
         if rule.severity not in cls.VALID_SEVERITIES:
-            errors.append(f"Invalid severity '{rule.severity}'. Must be one of: {cls.VALID_SEVERITIES}")
+            errors.append(
+                f"Invalid severity '{rule.severity}'. Must be one of: {cls.VALID_SEVERITIES}"
+            )
 
         if rule.category not in cls.VALID_CATEGORIES:
-            warnings.append(f"Category '{rule.category}' is not standard. Valid: {cls.VALID_CATEGORIES}")
+            warnings.append(
+                f"Category '{rule.category}' is not standard. Valid: {cls.VALID_CATEGORIES}"
+            )
 
         try:
             re.compile(rule.pattern)
@@ -174,17 +242,21 @@ class RuleValidator:
             matched = bool(pattern.search(tc.get("content", "")))
             expected = tc.get("should_match", True)
             passed = matched == expected
-            results.append({
-                "test_case": i + 1,
-                "passed": passed,
-                "expected_match": expected,
-                "actual_match": matched,
-                "content_snippet": tc.get("content", "")[:100],
-            })
+            results.append(
+                {
+                    "test_case": i + 1,
+                    "passed": passed,
+                    "expected_match": expected,
+                    "actual_match": matched,
+                    "content_snippet": tc.get("content", "")[:100],
+                }
+            )
         total = len(results)
         passed_count = sum(1 for r in results if r["passed"])
         return {
-            "total": total, "passed": passed_count, "failed": total - passed_count,
+            "total": total,
+            "passed": passed_count,
+            "failed": total - passed_count,
             "success_rate": f"{(passed_count / total * 100):.1f}%" if total else "N/A",
             "details": results,
         }

@@ -1,7 +1,6 @@
 """Tests for pipeline scanner."""
 
 import pytest
-from pathlib import Path
 
 from aisentinel.rules import load_all_rules
 from aisentinel.scanner.pipeline_scanner import scan_pipeline
@@ -21,7 +20,9 @@ class TestPipelineScanner:
 
     def test_detects_insecure_temperature(self, tmp_path, all_rules):
         python_file = tmp_path / "llm.py"
-        python_file.write_text("from langchain import OpenAI\nllm = OpenAI(temperature=0.9)")
+        python_file.write_text(
+            "from langchain import OpenAI\nllm = OpenAI(temperature=0.9)"
+        )
         result = scan_pipeline(tmp_path, all_rules)
         assert len(result) > 0
 

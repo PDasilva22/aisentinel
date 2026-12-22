@@ -16,20 +16,21 @@
 
 
 """Azure DevOps pipeline integration — azure-pipelines.yml template."""
+
 from __future__ import annotations
 
 from pathlib import Path
 
+from ._install import INSTALL_COMMAND
 
-AZURE_PIPELINE_TEMPLATE = """
+AZURE_PIPELINE_TEMPLATE = f"""
 # AISentinel — Azure DevOps Pipeline
-# Add to your azure-pipelines.yml
+# Add to your azure-pipelines.yml. The step fails on high or critical findings.
 
 trigger:
   branches:
     include:
       - main
-      - develop
 
 pool:
   vmImage: 'ubuntu-latest'
@@ -40,9 +41,8 @@ steps:
       versionSpec: '3.11'
 
   - script: |
-      pip install aisentinel
-      aisentinel scan --target . --format sarif --output $(Build.ArtifactStagingDirectory)/aisentinel-results.sarif
-      aisentinel scan --target . --format json --output $(Build.ArtifactStagingDirectory)/aisentinel-results.json
+      {INSTALL_COMMAND}
+      aisentinel scan --target . --output sarif --output-file $(Build.ArtifactStagingDirectory)/aisentinel-results.sarif
     displayName: 'AISentinel Security Scan'
 
   - task: PublishBuildArtifacts@1
@@ -69,4 +69,4 @@ class AzureDevOpsIntegration:
 
     @staticmethod
     def get_docs() -> str:
-        return "Azure DevOps: Add azure-pipelines.aisentinel.yml. SARIF output for Security tab + artifact publishing."
+        return "Azure DevOps: writes azure-pipelines.aisentinel.yml. It fails on high or critical findings and publishes the SARIF report."

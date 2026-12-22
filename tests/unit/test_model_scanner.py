@@ -1,10 +1,11 @@
 """Tests for model scanner."""
 
-import pytest
 from pathlib import Path
 
+import pytest
+
 from aisentinel.rules import load_all_rules
-from aisentinel.scanner.model_scanner import scan_model, compute_model_hash
+from aisentinel.scanner.model_scanner import compute_model_hash, scan_model
 
 
 @pytest.fixture

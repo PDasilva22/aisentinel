@@ -15,7 +15,7 @@
 #
 
 
-"""AISentinel - The DevSecOps Scanner for AI Systems"""
+"""AISentinel - Static security checks for LLM applications"""
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 __author__ = "AISentinel Team"

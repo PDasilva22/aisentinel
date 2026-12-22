@@ -1,7 +1,5 @@
 """Tests for rules engine."""
 
-import pytest
-
 from aisentinel.rules import load_all_rules
 
 
@@ -15,15 +13,24 @@ class TestRules:
     def test_has_owasp_rules(self):
         rules = load_all_rules()
         owasp_rules = [r for r in rules if r.owasp_ref]
-        assert len(owasp_rules) >= 10  # OWASP LLM Top 10
+        assert {r.owasp_ref for r in owasp_rules} == {
+            "LLM01",
+            "LLM02",
+            "LLM03",
+            "LLM04",
+            "LLM05",
+            "LLM06",
+            "LLM10",
+        }
 
     def test_rules_have_required_fields(self):
         rules = load_all_rules()
         for rule in rules:
-            assert rule.id, f"Rule missing id"
+            assert rule.id, "Rule missing id"
             assert rule.name, f"Rule {rule.id} missing name"
-            assert rule.severity in ("critical", "high", "medium", "low"), \
+            assert rule.severity in ("critical", "high", "medium", "low"), (
                 f"Rule {rule.id} has invalid severity: {rule.severity}"
+            )
 
     def test_unique_rule_ids(self):
         rules = load_all_rules()

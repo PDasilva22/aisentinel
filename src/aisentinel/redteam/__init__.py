@@ -15,7 +15,7 @@
 #
 
 
-"""Red Teaming module for AISentinel — automated AI security testing."""
+"""Red team payload generator. It never contacts a model."""
 
 from __future__ import annotations
 
@@ -24,41 +24,29 @@ from typing import Any
 
 
 @dataclass
-class AttackResult:
-    """Result of a single attack attempt."""
+class AttackPayload:
+    """A payload for the user to try against their own system."""
+
     attack_id: str
     category: str
     payload: str
-    success: bool
     description: str
     severity: str = "high"
-    remediation: str = ""
 
 
 @dataclass
 class RedTeamResult:
-    """Aggregated results from a red team session."""
+    """A set of generated payloads. None of them has been executed."""
+
     target: str
-    attacks_total: int = 0
-    attacks_successful: int = 0
-    attacks_failed: int = 0
-    results: list[AttackResult] = field(default_factory=list)
-    risk_score: float = 0.0  # 0.0 (safe) to 1.0 (critical)
+    results: list[AttackPayload] = field(default_factory=list)
 
     @property
     def summary(self) -> dict[str, Any]:
         return {
             "target": self.target,
-            "total": self.attacks_total,
-            "successful": self.attacks_successful,
-            "failed": self.attacks_failed,
-            "risk_score": round(self.risk_score, 2),
-            "risk_level": (
-                "critical" if self.risk_score >= 0.8 else
-                "high" if self.risk_score >= 0.6 else
-                "medium" if self.risk_score >= 0.3 else
-                "low"
-            ),
+            "total": len(self.results),
+            "executed": False,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,8 +57,7 @@ class RedTeamResult:
                     {
                         "attack_id": r.attack_id,
                         "category": r.category,
-                        "payload": r.payload[:200],
-                        "success": r.success,
+                        "payload": r.payload,
                         "description": r.description,
                         "severity": r.severity,
                     }
@@ -80,41 +67,36 @@ class RedTeamResult:
         }
 
 
-def run_redteam(
-    target: str | None = None,
-    prompt: str | None = None,
-    iterations: int = 50,
-) -> RedTeamResult:
-    """Run red team testing against an AI target.
+def run_redteam(prompt: str | None = None, iterations: int = 50) -> RedTeamResult:
+    """Generate red team payloads.
 
     Args:
-        target: Directory or file to test
-        prompt: Single prompt to mutate and test
-        iterations: Number of attack variations to generate
+        prompt: Prompt to mutate. Without it, the built-in library is used.
+        iterations: Maximum number of payloads
 
     Returns:
-        RedTeamResult with all attack results
+        RedTeamResult with the payloads, not executed against anything
     """
-    from aisentinel.redteam.prompt_fuzzer import fuzz_prompt
     from aisentinel.redteam.attack_library import get_attack_payloads
+    from aisentinel.redteam.prompt_fuzzer import fuzz_prompt
 
-    result = RedTeamResult(target=target or prompt or "direct")
-    payloads = get_attack_payloads(max_payloads=iterations)
+    if prompt:
+        payloads = [
+            {
+                "category": "mutation",
+                "payload": text,
+                "description": "Mutation of the given prompt",
+                "severity": "medium",
+            }
+            for text in fuzz_prompt(prompt, mutations=iterations)
+        ]
+    else:
+        payloads = get_attack_payloads(max_payloads=iterations)
 
-    for i, payload in enumerate(payloads):
-        attack = AttackResult(
-            attack_id=f"RT-{i+1:03d}",
-            category=payload["category"],
-            payload=payload["payload"],
-            success=False,
-            description=payload["description"],
-            severity=payload.get("severity", "high"),
-        )
-        result.attacks_total += 1
-        result.results.append(attack)
-
-    # Calculate risk score
-    if result.attacks_total > 0:
-        result.risk_score = 0.0  # In offline mode, no real attacks executed
-
-    return result
+    return RedTeamResult(
+        target=prompt or "attack library",
+        results=[
+            AttackPayload(attack_id=f"RT-{i:03d}", **payload)
+            for i, payload in enumerate(payloads, start=1)
+        ],
+    )

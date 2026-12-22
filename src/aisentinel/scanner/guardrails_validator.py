@@ -14,123 +14,81 @@
 # along with AISentinel. If not, see <https://www.gnu.org/licenses/>.
 #
 
-
-"""Guardrails configuration validator."""
+"""Guardrails check - web-facing LLM apps with no guardrails library."""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from pathlib import Path
 
-import yaml
-
 from aisentinel.scanner import Finding, Rule
+from aisentinel.scanner._files import (
+    imports_ai_library,
+    iter_files,
+    line_of,
+    read_text,
+)
 
-
-# Common guardrail frameworks and their expected configurations
 GUARDRAILS_FRAMEWORKS = {
-    "guardrails-ai": {
-        "indicators": ["from guardrails import Guard", "Guard().register", "RAIL"],
-        "config_files": ["guardrails.config", "config.py"],
-    },
-    "nemo-guardrails": {
-        "indicators": ["from nemoguardrails", "RailsConfig", "colang"],
-        "config_files": ["config.yml", "rails.co"],
-    },
-    "llama-guard": {
-        "indicators": ["llama_guard", "LlamaGuard", "safe_search"],
-        "config_files": ["llama_guard.config"],
-    },
+    "guardrails-ai": r"^\s*(?:from|import)\s+guardrails\b",
+    "nemo-guardrails": r"^\s*(?:from|import)\s+nemoguardrails\b",
+    "llm-guard": r"^\s*(?:from|import)\s+llm_guard\b",
+    "llama-guard": r"\bllama[-_]?guard\b",
+    "provider moderation": r"\.moderations\.create\s*\(",
 }
 
-# Attack vectors that should be covered
-ATTACK_VECTORS = [
-    "prompt_injection",
-    "jailbreak",
-    "data_leakage",
-    "toxicity",
-    "hallucination",
-    "overreliance",
-    "denial_of_service",
-]
+_WEB_APP = re.compile(r"\b(?:FastAPI|Flask)\s*\(")
 
 
 def validate_guardrails(
-    project_path: Path,
-    rules: list[Rule],
+    project_path: Path, rules: list[Rule], exclude: Iterable[str] = ()
 ) -> list[Finding]:
-    """Validate guardrails configuration in a project.
+    """Report LLM web apps in a project that uses no guardrails library.
+
+    This only looks at whether a known library is imported. It says nothing
+    about how well the guardrails are configured.
 
     Args:
-        project_path: Path to the project root
+        project_path: Project directory, or a single file
         rules: List of applicable rules
+        exclude: Glob patterns, relative to `project_path`, to leave out
 
     Returns:
         List of findings
     """
-    findings: list[Finding] = []
-    rule_ids = {r.id for r in rules}
+    if "AISEC-015" not in {r.id for r in rules}:
+        return []
 
-    if "AISEC-015" not in rule_ids:
-        return findings
+    web_apps: list[tuple[str, int]] = []
+    for path, relative_path in iter_files(project_path, {".py", ".ipynb"}, exclude):
+        content = read_text(path)
+        if content is None:
+            continue
+        if detect_frameworks(content):
+            return []
+        app = _WEB_APP.search(content)
+        if app and imports_ai_library(content):
+            web_apps.append((relative_path, line_of(content, app.start())))
 
-    # Check if any guardrails framework is detected
-    frameworks_found = _detect_guardrails_frameworks(project_path)
-
-    if not frameworks_found:
-        findings.append(Finding(
+    return [
+        Finding(
             rule_id="AISEC-015",
             name="No Guardrails Detected",
-            severity="medium",
-            message="No guardrails framework detected in project",
-            location=str(project_path),
-            remediation="Consider adding guardrails (Guardrails AI, NeMo, Llama Guard) for input/output validation.",
-        ))
-        return findings
-
-    # Analyze coverage for each detected framework
-    for framework in frameworks_found:
-        coverage = _analyze_guardrails_coverage(project_path, framework)
-        if coverage < 0.5:
-            findings.append(Finding(
-                rule_id="AISEC-015",
-                name="Insufficient Guardrails Coverage",
-                severity="medium",
-                message=f"{framework} detected but coverage is only {coverage:.0%} of attack vectors",
-                location=str(project_path),
-                remediation=f"Expand {framework} configuration to cover more attack vectors.",
-            ))
-
-    return findings
+            severity="low",
+            message=f"LLM web app with no known guardrails library in {location}",
+            location=location,
+            line=line,
+            remediation="Consider Guardrails AI, NeMo Guardrails, LLM Guard or your provider's moderation API.",
+        )
+        for location, line in web_apps
+    ]
 
 
-def _detect_guardrails_frameworks(project_path: Path) -> list[str]:
-    """Detect which guardrails frameworks are used in the project."""
-    found = []
-
-    for file_path in project_path.rglob("*.py"):
-        if "node_modules" in file_path.parts or ".venv" in file_path.parts:
-            continue
-
-        try:
-            content = file_path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-
-        for framework, indicators in GUARDRAILS_FRAMEWORKS.items():
-            for indicator in indicators["indicators"]:
-                if indicator in content:
-                    if framework not in found:
-                        found.append(framework)
-                    break
-
-    return found
-
-
-def _analyze_guardrails_coverage(project_path: Path, framework: str) -> float:
-    """Analyze how many attack vectors are covered by the guardrails."""
-    # This is a simplified analysis
-    # In production, this would parse the actual guardrails config
-
-    # For now, return a placeholder coverage score
-    # TODO: Implement actual config parsing
-    return 0.3  # 30% coverage placeholder
+def detect_frameworks(content: str) -> list[str]:
+    """Names of the guardrails libraries used in some Python source."""
+    return [
+        name
+        for name, pattern in GUARDRAILS_FRAMEWORKS.items()
+        if re.search(pattern, content, re.IGNORECASE | re.MULTILINE)
+    ]

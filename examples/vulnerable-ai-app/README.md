@@ -24,17 +24,10 @@ This is an intentionally vulnerable AI chatbot application to demonstrate securi
    - Exposing unnecessary ports
    - No security best practices
 
-5. **Exposed Secrets**:
-   - `.env` file with plain-text credentials
-   - Potential for secret leakage
-
 ## AISentinel Detection
 
-Run `aisentinel scan` to identify these security vulnerabilities:
-- Credential exposure
-- Prompt injection risks
-- Model configuration weaknesses
-- Container security issues
+`aisentinel scan` reports the first and third groups, except the permissive system
+prompt. See [the demo](../DEMO.md) for the exact findings and for what it misses.
 
 ## Warning
 

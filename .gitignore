@@ -152,3 +152,4 @@ Thumbs.db
 .aisentinel/
 aisentinel-cache/
 *.sarif
+unsafe-model.pkl

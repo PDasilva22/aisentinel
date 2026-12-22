@@ -19,14 +19,23 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from aisentinel import __version__
+from aisentinel.scanner._files import iter_files, read_text
+from aisentinel.scanner.model_scanner import MODEL_SUFFIXES, compute_model_hash
+
+# CycloneDX 1.5 component types
+_CDX_TYPES = {"model": "machine-learning-model", "framework": "framework"}
 
 
 @dataclass
 class AIComponent:
     """A discovered AI component."""
+
     name: str
     component_type: str  # model, framework, dataset, api_key, embedding
     version: str = "unknown"
@@ -40,6 +49,7 @@ class AIComponent:
 @dataclass
 class AIBill:
     """AI Bill of Materials."""
+
     project_name: str = "unknown"
     project_path: str = ""
     components: list[AIComponent] = field(default_factory=list)
@@ -80,7 +90,7 @@ class AIBill:
         components = []
         for c in self.components:
             comp: dict[str, Any] = {
-                "type": "library",
+                "type": _CDX_TYPES.get(c.component_type, "data"),
                 "name": c.name,
                 "version": c.version,
                 "description": f"AI component: {c.component_type}",
@@ -100,7 +110,13 @@ class AIBill:
             "specVersion": "1.5",
             "version": 1,
             "metadata": {
-                "tools": [{"vendor": "AISentinel", "name": "aisentinel", "version": "0.1.0"}],
+                "tools": [
+                    {
+                        "vendor": "AISentinel",
+                        "name": "aisentinel",
+                        "version": __version__,
+                    }
+                ],
             },
             "components": components,
         }
@@ -124,7 +140,7 @@ class AIBill:
             lines.append(f"### {comp_type.title()} ({len(comps)})")
             lines.append("")
             for c in comps:
-                lines.append(f"- **{c.name}** v{c.version} — {c.source}")
+                lines.append(f"- **{c.name}** — {c.source}")
                 if c.location:
                     lines.append(f"  - Location: `{c.location}`")
                 if c.license and c.license != "unknown":
@@ -144,6 +160,7 @@ def generate_aibom(target: str) -> AIBill:
         AIBill with discovered components
     """
     import time
+
     start = time.time()
 
     path = Path(target)
@@ -163,98 +180,74 @@ def generate_aibom(target: str) -> AIBill:
 
 def _scan_models(path: Path) -> list[AIComponent]:
     """Scan for model files."""
-    components = []
-    model_extensions = {".gguf", ".ggml", ".safetensors", ".bin", ".pt", ".pth", ".onnx"}
-
-    for file_path in path.rglob("*"):
-        if file_path.is_file() and file_path.suffix.lower() in model_extensions:
-            if ".venv" in file_path.parts or "node_modules" in file_path.parts:
-                continue
-
-            components.append(AIComponent(
-                name=file_path.stem,
-                component_type="model",
-                source="local",
-                location=str(file_path.relative_to(path)),
-                metadata={"size_bytes": file_path.stat().st_size},
-            ))
-
-    return components
+    return [
+        AIComponent(
+            name=file_path.stem,
+            component_type="model",
+            source="local",
+            hash=compute_model_hash(file_path),
+            location=relative_path,
+            metadata={"size_bytes": file_path.stat().st_size},
+        )
+        for file_path, relative_path in iter_files(path, MODEL_SUFFIXES)
+    ]
 
 
-_FRAMEWORK_INDICATORS = {
-    "langchain": ("langchain", "LangChain"),
-    "llamaindex": ("llama_index", "LlamaIndex"),
-    "haystack": ("haystack", "Haystack"),
-    "transformers": ("transformers", "HuggingFace Transformers"),
-    "openai": ("openai", "OpenAI SDK"),
-    "anthropic": ("anthropic", "Anthropic SDK"),
-    "torch": ("torch", "PyTorch"),
-    "tensorflow": ("tensorflow", "TensorFlow"),
-    "keras": ("keras", "Keras"),
-    "scikit-learn": ("sklearn", "scikit-learn"),
-    "guardrails": ("guardrails", "Guardrails AI"),
-    "semantic_kernel": ("semantic_kernel", "Semantic Kernel"),
+# Python package -> display name
+_FRAMEWORKS = {
+    r"langchain\w*": "LangChain",
+    "llama_index": "LlamaIndex",
+    "haystack": "Haystack",
+    "transformers": "HuggingFace Transformers",
+    "openai": "OpenAI SDK",
+    "anthropic": "Anthropic SDK",
+    "torch": "PyTorch",
+    "tensorflow": "TensorFlow",
+    "keras": "Keras",
+    "sklearn": "scikit-learn",
+    "guardrails": "Guardrails AI",
+    "semantic_kernel": "Semantic Kernel",
 }
 
 
 def _scan_frameworks(path: Path) -> list[AIComponent]:
-    """Scan for AI framework usage."""
-    components = []
-    found_frameworks: set[str] = set()
-
-    for file_path in path.rglob("*.py"):
-        if ".venv" in file_path.parts or "node_modules" in file_path.parts:
-            continue
-
-        try:
-            content = file_path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-
-        for key, (indicator, name) in _FRAMEWORK_INDICATORS.items():
-            if indicator in content and key not in found_frameworks:
-                found_frameworks.add(key)
-                components.append(AIComponent(
+    """Scan Python imports for AI frameworks."""
+    found: dict[str, AIComponent] = {}
+    for file_path, relative_path in iter_files(path, {".py", ".ipynb"}):
+        content = read_text(file_path) or ""
+        for package, name in _FRAMEWORKS.items():
+            pattern = rf"^\s*(?:from|import)\s+{package}\b"
+            if name not in found and re.search(pattern, content, re.MULTILINE):
+                found[name] = AIComponent(
                     name=name,
                     component_type="framework",
                     source="detected",
-                    location=str(file_path.relative_to(path)),
-                ))
+                    location=relative_path,
+                )
+    return list(found.values())
 
-    return components
+
+_KEY_PATTERNS = {
+    "anthropic": (r"\bsk-ant-[A-Za-z0-9_-]{20,}", "Anthropic"),
+    "openai": (r"\bsk-(?!ant-)[A-Za-z0-9_-]{20,}", "OpenAI"),
+    "huggingface": (r"\bhf_[A-Za-z0-9]{20,}", "HuggingFace"),
+}
 
 
 def _scan_api_keys(path: Path) -> list[AIComponent]:
-    """Scan for API key references."""
+    """Scan for API keys. Only the provider and the file are recorded."""
     components = []
-    import re
-
-    key_patterns = {
-        "openai": (r"sk-[a-zA-Z0-9]{20,}", "OpenAI"),
-        "anthropic": (r"sk-ant-[a-zA-Z0-9]{20,}", "Anthropic"),
-        "cohere": (r"co-[a-zA-Z0-9]{20,}", "Cohere"),
-        "huggingface": (r"hf_[a-zA-Z0-9]{20,}", "HuggingFace"),
-        "pinecone": (r"[a-zA-Z0-9]{20,}-[a-zA-Z0-9]{10}", "Pinecone"),
-    }
-
-    for file_path in path.rglob("*"):
-        if file_path.is_file() and file_path.suffix in {".py", ".env", ".yaml", ".yml", ".json", ".toml"}:
-            if ".venv" in file_path.parts:
-                continue
-
-            try:
-                content = file_path.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-
-            for provider, (pattern, name) in key_patterns.items():
-                if re.search(pattern, content):
-                    components.append(AIComponent(
+    suffixes = {".py", ".ipynb", ".env", ".yaml", ".yml", ".json", ".toml"}
+    for file_path, relative_path in iter_files(path, suffixes):
+        content = read_text(file_path) or ""
+        for provider, (pattern, name) in _KEY_PATTERNS.items():
+            if re.search(pattern, content):
+                components.append(
+                    AIComponent(
                         name=f"{name} API Key",
                         component_type="api_key",
                         source=provider,
-                        location=str(file_path.relative_to(path)),
-                    ))
-
+                        location=relative_path,
+                    )
+                )
     return components
