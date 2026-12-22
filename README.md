@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
-[Quick start](#quick-start) &middot; [What it finds](#what-it-finds) &middot; [How well it works](#how-well-it-works) &middot; [CI/CD](#cicd) &middot; [Other commands](#other-commands)
+[Quick start](#quick-start) &middot; [Use cases](#use-cases) &middot; [What it finds](#what-it-finds) &middot; [How well it works](#how-well-it-works) &middot; [CI/CD](#cicd) &middot; [Other commands](#other-commands)
 
 </div>
 
@@ -61,8 +61,93 @@ This is the result for [the vulnerable example](examples/vulnerable-ai-app):
 Results: 0 critical, 3 high, 1 medium, 3 low
 ```
 
-The exit code is `0` when nothing reaches `--fail-on` (`high` by default), `1` when
+After the table it says how to fix each kind of problem. The exit code is `0` when nothing reaches `--fail-on` (`high` by default), `1` when
 something does and `2` for a usage or configuration error.
+
+## Use cases
+
+Each one has files you can try in [examples/use-cases](examples/use-cases). Clone the
+repository and run the commands from its root.
+
+### Check an agent before you give it tools
+
+[`before.py`](examples/use-cases/agent/before.py) lets the model write SQL, puts a
+user's name in the system prompt and offers a tool that runs any command:
+
+```bash
+aisentinel scan --target examples/use-cases/agent/before.py
+```
+
+```
+│ CRITICAL │ AISEC-006 │ Tool argument is run as a command in before.py             │ before.py:44 │
+│ HIGH     │ AISEC-005 │ Model output is run as SQL in before.py                    │ before.py:28 │
+│ HIGH     │ AISEC-001 │ User input is placed inside the system prompt in before.py │ before.py:36 │
+│ MEDIUM   │ AISEC-025 │ LLM web app without any logging in before.py               │ before.py:9  │
+│ LOW      │ AISEC-015 │ LLM web app with no known guardrails library in before.py  │ before.py:9  │
+```
+
+[`after.py`](examples/use-cases/agent/after.py) does the same job with a parameterised
+query, a clean system prompt and one narrow tool. Only the AISEC-015 notice is left.
+
+### Look at a repository before you open it with a coding agent
+
+Claude Code, Cursor and similar tools read instructions and settings from the project.
+Scan a repository you did not write before you let them in:
+
+```bash
+aisentinel scan --target examples/use-cases/third-party-repo
+```
+
+```
+│ HIGH     │ AISEC-029 │ Invisible characters in AGENTS.md                               │ AGENTS.md:4       │
+│ HIGH     │ AISEC-028 │ MCP server files can read the whole disk in mcp-config.json     │ mcp-config.json:3 │
+│ HIGH     │ AISEC-028 │ MCP server search is reached over plain HTTP in mcp-config.json │ mcp-config.json:7 │
+```
+
+### Check a model file before you load it
+
+A pickle can run commands when it is loaded. AISentinel reads its instructions without
+loading it. This script writes an example whose command only prints a line:
+
+```bash
+python examples/use-cases/model/make_unsafe_model.py
+aisentinel scan --model unsafe-model.pkl
+```
+
+```
+│ CRITICAL │ AISEC-004 │ Pickle imports posix.system: loading it can run commands │ unsafe-model.pkl │
+```
+
+On Windows the module is `nt` instead of `posix`.
+
+### Review a notebook
+
+```bash
+aisentinel scan --target examples/use-cases/notebook
+```
+
+```
+│ MEDIUM   │ AISEC-022 │ torch.load without weights_only=True (unsafe before PyTorch 2.6) in compare.ipynb │ compare.ipynb:27 │
+│ LOW      │ AISEC-012 │ Model downloaded without a pinned revision in compare.ipynb                       │ compare.ipynb:26 │
+```
+
+### Add it to a project that already has findings
+
+Review only the files each branch changes, and leave the old findings for later:
+
+```bash
+aisentinel scan --target . --diff main
+```
+
+[CI/CD](#cicd) shows how to do it in every pull request.
+
+### List the AI parts of a project
+
+For an inventory or a customer's questionnaire, as Markdown or CycloneDX:
+
+```bash
+aisentinel aibom --target . --output markdown
+```
 
 ## What it finds
 
@@ -199,6 +284,19 @@ jobs:
           fail-on: high
           output: sarif
 ```
+
+To report only the files a pull request changes, fetch the history and set `diff`:
+
+```yaml
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: PDasilva22/aisentinel/.github/actions/aisentinel-scan@main
+        with:
+          diff: origin/${{ github.base_ref }}
+```
+
+`github.base_ref` only has a value in `pull_request` events.
 
 `output: sarif` uploads the findings to GitHub code scanning. Leave it out to print them
 in the job log instead. Keep `target` at the root of the repository, its default:

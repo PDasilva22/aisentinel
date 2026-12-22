@@ -1,6 +1,8 @@
 """Tests for the command line."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,37 @@ def test_examples(cli):
     result = cli("scan", "--target", SECURE)
     assert result.exit_code == 0
     assert "0 critical, 0 high, 0 medium, 1 low" in result.output
+
+
+USE_CASES = ROOT / "examples" / "use-cases"
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("agent/before.py", {"001", "005", "006", "015", "025"}),
+        ("agent/after.py", {"015"}),
+        ("third-party-repo", {"028", "029"}),
+        ("notebook", {"012", "022"}),
+    ],
+)
+def test_use_cases_in_the_readme(target, expected):
+    result = run_scan(target=str(USE_CASES / target))
+    assert {f.rule_id[-3:] for f in result.findings} == expected
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    if target != "agent/after.py":
+        for finding in result.findings:
+            assert f"{finding.message} " in readme
+            assert f" {finding.location}:{finding.line} " in readme
+
+
+def test_unsafe_model_example(cli, tmp_path):
+    script = USE_CASES / "model" / "make_unsafe_model.py"
+    subprocess.run([sys.executable, str(script)], cwd=tmp_path, check=True)
+    result = cli("scan", "--model", "unsafe-model.pkl")
+    assert result.exit_code == 1
+    assert "AISEC-004" in result.output
+    assert "How to fix" in result.output
 
 
 def test_single_file_target(cli):

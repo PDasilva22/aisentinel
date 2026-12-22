@@ -28,3 +28,9 @@ The vulnerable app has other problems that AISentinel does not detect: the permi
 system prompt, the exception details returned to the user, the missing sanitization in
 `app.py` and everything in the `Dockerfile`. For the last one, use a container scanner
 such as Trivy.
+
+## More examples
+
+[use-cases](use-cases) has a small example for several of the use cases in the
+[README](../README.md#use-cases): an agent before and after fixing it, a third-party
+repository, a notebook and an unsafe model file.

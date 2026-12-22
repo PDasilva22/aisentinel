@@ -184,6 +184,10 @@ def _print_terminal(result: ScanResult) -> None:
                 escape(location),
             )
         console.print(table)
+        fixes = {(f.rule_id, f.remediation) for f in result.findings if f.remediation}
+        console.print("\n[bold]How to fix[/bold]")
+        for rule_id, remediation in sorted(fixes):
+            console.print(f"  {rule_id}  {escape(remediation)}")
 
     summary = result.summary
     counts = ", ".join(f"{summary.get(s, 0)} {s}" for s in SEVERITIES)

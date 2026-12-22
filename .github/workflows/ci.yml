@@ -63,3 +63,10 @@ jobs:
       - uses: ./.github/actions/aisentinel-scan
         with:
           target: examples/secure-ai-app
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t aisentinel .
+      - run: docker run --rm -v "$PWD/examples:/app:ro" aisentinel scan --target /app/secure-ai-app

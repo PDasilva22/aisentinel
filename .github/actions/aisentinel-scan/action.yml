@@ -15,6 +15,10 @@ inputs:
     description: 'Report format: terminal, json or sarif. sarif is also uploaded to code scanning, which needs the security-events: write permission'
     required: false
     default: 'terminal'
+  diff:
+    description: 'Report only files changed since this git revision. Check out with fetch-depth: 0'
+    required: false
+    default: ''
   config:
     description: 'Path to an aisentinel.yaml config file'
     required: false
@@ -38,9 +42,11 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         OUTPUT: ${{ inputs.output }}
         CONFIG: ${{ inputs.config }}
+        DIFF: ${{ inputs.diff }}
       run: |
         args=(--target "$TARGET" --fail-on "$FAIL_ON" --output "$OUTPUT")
         if [ -n "$CONFIG" ]; then args+=(--config "$CONFIG"); fi
+        if [ -n "$DIFF" ]; then args+=(--diff "$DIFF"); fi
         if [ "$OUTPUT" != terminal ]; then
           args+=(--output-file "aisentinel-results.$OUTPUT")
         fi

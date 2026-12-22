@@ -134,7 +134,11 @@ class ScanResult:
 
             result: dict[str, Any] = {
                 "ruleId": f.rule_id,
-                "message": {"text": f.message},
+                "message": {
+                    "text": f"{f.message}. {f.remediation}"
+                    if f.remediation
+                    else f.message
+                },
                 "level": level,
                 "locations": [],
             }

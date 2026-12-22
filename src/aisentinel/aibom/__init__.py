@@ -140,7 +140,7 @@ class AIBill:
             lines.append(f"### {comp_type.title()} ({len(comps)})")
             lines.append("")
             for c in comps:
-                lines.append(f"- **{c.name}** v{c.version} — {c.source}")
+                lines.append(f"- **{c.name}** — {c.source}")
                 if c.location:
                     lines.append(f"  - Location: `{c.location}`")
                 if c.license and c.license != "unknown":
@@ -213,7 +213,7 @@ _FRAMEWORKS = {
 def _scan_frameworks(path: Path) -> list[AIComponent]:
     """Scan Python imports for AI frameworks."""
     found: dict[str, AIComponent] = {}
-    for file_path, relative_path in iter_files(path, {".py"}):
+    for file_path, relative_path in iter_files(path, {".py", ".ipynb"}):
         content = read_text(file_path) or ""
         for package, name in _FRAMEWORKS.items():
             pattern = rf"^\s*(?:from|import)\s+{package}\b"
@@ -237,7 +237,7 @@ _KEY_PATTERNS = {
 def _scan_api_keys(path: Path) -> list[AIComponent]:
     """Scan for API keys. Only the provider and the file are recorded."""
     components = []
-    suffixes = {".py", ".env", ".yaml", ".yml", ".json", ".toml"}
+    suffixes = {".py", ".ipynb", ".env", ".yaml", ".yml", ".json", ".toml"}
     for file_path, relative_path in iter_files(path, suffixes):
         content = read_text(file_path) or ""
         for provider, (pattern, name) in _KEY_PATTERNS.items():
