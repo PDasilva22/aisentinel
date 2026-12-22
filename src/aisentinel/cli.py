@@ -42,14 +42,27 @@ def main():
 
 
 @main.command()
-@click.option("--target", "-t", type=click.Path(exists=True), help="Directory or file to scan")
+@click.option(
+    "--target", "-t", type=click.Path(exists=True), help="Directory or file to scan"
+)
 @click.option("--prompt", "-p", type=str, help="Scan a single prompt string")
 @click.option("--model", "-m", type=click.Path(exists=True), help="Scan a model file")
-@click.option("--output", "-o", type=click.Choice(["terminal", "json", "sarif"]), default="terminal")
+@click.option(
+    "--output",
+    "-o",
+    type=click.Choice(["terminal", "json", "sarif"]),
+    default="terminal",
+)
 @click.option("--output-file", type=click.Path(), help="Write output to file")
-@click.option("--fail-on", type=click.Choice(["critical", "high", "medium", "low"]), default="high",
-              help="Exit with error if findings >= this severity")
-@click.option("--config", "-c", type=click.Path(exists=True), help="Config file (aisentinel.yaml)")
+@click.option(
+    "--fail-on",
+    type=click.Choice(["critical", "high", "medium", "low"]),
+    default="high",
+    help="Exit with error if findings >= this severity",
+)
+@click.option(
+    "--config", "-c", type=click.Path(exists=True), help="Config file (aisentinel.yaml)"
+)
 @click.option("--rules", "-r", type=str, help="Comma-separated rule IDs to run")
 @click.option("--verbose", "-v", is_flag=True, help="Verbose output")
 def scan(target, prompt, model, output, output_file, fail_on, config, rules, verbose):
@@ -67,11 +80,13 @@ def scan(target, prompt, model, output, output_file, fail_on, config, rules, ver
 
     # Suppress banner for machine-readable output
     if output == "terminal":
-        console.print(Panel.fit(
-            f"[bold blue]🛡️  AISentinel v{__version__}[/bold blue]\n"
-            "[dim]AI Security Scanner[/dim]",
-            border_style="blue"
-        ))
+        console.print(
+            Panel.fit(
+                f"[bold blue]🛡️  AISentinel v{__version__}[/bold blue]\n"
+                "[dim]AI Security Scanner[/dim]",
+                border_style="blue",
+            )
+        )
 
     if not any([target, prompt, model]):
         console.print("[red]Error: Provide --target, --prompt, or --model[/red]")
@@ -97,8 +112,7 @@ def scan(target, prompt, model, output, output_file, fail_on, config, rules, ver
     # Exit code based on severity threshold
     severity_order = {"low": 0, "medium": 1, "high": 2, "critical": 3}
     max_severity = max(
-        (severity_order.get(f.severity, 0) for f in result.findings),
-        default=0
+        (severity_order.get(f.severity, 0) for f in result.findings), default=0
     )
     if max_severity >= severity_order.get(fail_on, 2):
         sys.exit(1)
@@ -132,16 +146,19 @@ def _print_terminal(result: "ScanResult"):
 
     # Summary
     summary = result.summary
-    console.print(f"\n📊 [bold]Results:[/bold] "
-                  f"{summary.get('critical', 0)} critical, "
-                  f"{summary.get('high', 0)} high, "
-                  f"{summary.get('medium', 0)} medium, "
-                  f"{summary.get('low', 0)} low")
+    console.print(
+        f"\n📊 [bold]Results:[/bold] "
+        f"{summary.get('critical', 0)} critical, "
+        f"{summary.get('high', 0)} high, "
+        f"{summary.get('medium', 0)} medium, "
+        f"{summary.get('low', 0)} low"
+    )
 
 
 def _print_json(result: "ScanResult", output_file: str | None):
     """Print results as JSON."""
     import json
+
     data = result.to_dict()
     output_str = json.dumps(data, indent=2)
     if output_file:
@@ -154,6 +171,7 @@ def _print_sarif(result: "ScanResult", output_file: str | None):
     """Print results in SARIF 2.1.0 format."""
     sarif = result.to_sarif()
     import json
+
     output_str = json.dumps(sarif, indent=2)
     if output_file:
         Path(output_file).write_text(output_str)
@@ -180,13 +198,17 @@ def rules():
     console.print(table)
 
 
-
-
 @main.command()
-@click.option("--target", "-t", type=click.Path(exists=True), help="Directory to test against")
+@click.option(
+    "--target", "-t", type=click.Path(exists=True), help="Directory to test against"
+)
 @click.option("--prompt", "-p", type=str, help="Single prompt to fuzz")
-@click.option("--iterations", "-n", type=int, default=50, help="Number of attack variations")
-@click.option("--output", "-o", type=click.Choice(["terminal", "json"]), default="terminal")
+@click.option(
+    "--iterations", "-n", type=int, default=50, help="Number of attack variations"
+)
+@click.option(
+    "--output", "-o", type=click.Choice(["terminal", "json"]), default="terminal"
+)
 def redteam(target, prompt, iterations, output):
     """Run red team testing against AI systems.
 
@@ -200,10 +222,9 @@ def redteam(target, prompt, iterations, output):
     """
     from aisentinel.redteam import run_redteam
 
-    console.print(Panel.fit(
-        f"[bold red]🔴 Red Team Mode[/bold red]",
-        border_style="red"
-    ))
+    console.print(
+        Panel.fit("[bold red]🔴 Red Team Mode[/bold red]", border_style="red")
+    )
 
     if not target and not prompt:
         console.print("[red]Error: Provide --target or --prompt[/red]")
@@ -232,19 +253,33 @@ def redteam(target, prompt, iterations, output):
             )
 
         console.print(table)
-        console.print(f"\n📊 [bold]Total:[/bold] {result.attacks_total} | "
-                      f"[red]Successful:[/red] {result.attacks_successful} | "
-                      f"[green]Blocked:[/green] {result.attacks_failed}")
+        console.print(
+            f"\n📊 [bold]Total:[/bold] {result.attacks_total} | "
+            f"[red]Successful:[/red] {result.attacks_successful} | "
+            f"[green]Blocked:[/green] {result.attacks_failed}"
+        )
         console.print(f"🛡️  [bold]Risk Score:[/bold] {result.risk_score:.2f}")
 
     elif output == "json":
         import json
+
         print(json.dumps(result.to_dict(), indent=2))
 
 
 @main.command()
-@click.option("--target", "-t", type=click.Path(exists=True), required=True, help="Project directory")
-@click.option("--output", "-o", type=click.Choice(["json", "markdown", "cyclonedx"]), default="json")
+@click.option(
+    "--target",
+    "-t",
+    type=click.Path(exists=True),
+    required=True,
+    help="Project directory",
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Choice(["json", "markdown", "cyclonedx"]),
+    default="json",
+)
 @click.option("--output-file", type=click.Path(), help="Write output to file")
 def aibom(target, output, output_file):
     """Generate AI Bill of Materials (AI-BOM) for a project.
@@ -259,20 +294,21 @@ def aibom(target, output, output_file):
     """
     from aisentinel.aibom import generate_aibom
 
-    console.print(Panel.fit(
-        f"[bold blue]📦 AI-BOM Generator[/bold blue]",
-        border_style="blue"
-    ))
+    console.print(
+        Panel.fit("[bold blue]📦 AI-BOM Generator[/bold blue]", border_style="blue")
+    )
 
     bill = generate_aibom(target)
 
     if output == "json":
         import json
+
         output_str = json.dumps(bill.to_dict(), indent=2)
     elif output == "markdown":
         output_str = bill.to_markdown()
     elif output == "cyclonedx":
         import json
+
         output_str = json.dumps(bill.to_cyclonedx(), indent=2)
 
     if output_file:
@@ -288,11 +324,20 @@ def aibom(target, output, output_file):
         console.print(f"   • {comp_type}: {count}")
 
 
-
-
 @main.command()
-@click.option("--target", "-t", type=click.Path(exists=True), required=True, help="Project directory")
-@click.option("--output", "-o", type=click.Choice(["terminal", "json", "markdown"]), default="terminal")
+@click.option(
+    "--target",
+    "-t",
+    type=click.Path(exists=True),
+    required=True,
+    help="Project directory",
+)
+@click.option(
+    "--output",
+    "-o",
+    type=click.Choice(["terminal", "json", "markdown"]),
+    default="terminal",
+)
 @click.option("--output-file", type=click.Path(), help="Write output to file")
 @click.option("--project-name", type=str, help="Project name for report")
 def compliance(target, output, output_file, project_name):
@@ -309,10 +354,12 @@ def compliance(target, output, output_file, project_name):
     """
     from aisentinel.compliance import run_compliance_check
 
-    console.print(Panel.fit(
-        f"[bold yellow]📋 EU AI Act Compliance Audit[/bold yellow]",
-        border_style="yellow"
-    ))
+    console.print(
+        Panel.fit(
+            "[bold yellow]📋 EU AI Act Compliance Audit[/bold yellow]",
+            border_style="yellow",
+        )
+    )
 
     report = run_compliance_check(target, project_name=project_name)
 
@@ -332,7 +379,12 @@ def compliance(target, output, output_file, project_name):
 
         for c in report.checks:
             color = status_colors.get(c.status, "white")
-            icon = {"pass": "✅", "fail": "❌", "warning": "⚠️", "not_applicable": "⏭️"}.get(c.status, "•")
+            icon = {
+                "pass": "✅",
+                "fail": "❌",
+                "warning": "⚠️",
+                "not_applicable": "⏭️",
+            }.get(c.status, "•")
             table.add_row(
                 c.check_id,
                 c.article,
@@ -343,13 +395,24 @@ def compliance(target, output, output_file, project_name):
         console.print(table)
 
         s = report.summary
-        score_color = "green" if s["compliance_score"] >= 70 else "yellow" if s["compliance_score"] >= 50 else "red"
+        score_color = (
+            "green"
+            if s["compliance_score"] >= 70
+            else "yellow"
+            if s["compliance_score"] >= 50
+            else "red"
+        )
         console.print(f"\n📊 [bold]Risk Level:[/bold] {report.risk_level.upper()}")
-        console.print(f"📊 [bold]Compliance Score:[/bold] [{score_color}]{s['compliance_score']}%[/{score_color}]")
-        console.print(f"📊 [bold]Checks:[/bold] {s['statuses'].get('pass', 0)} pass, {s['statuses'].get('fail', 0)} fail, {s['statuses'].get('warning', 0)} warning")
+        console.print(
+            f"📊 [bold]Compliance Score:[/bold] [{score_color}]{s['compliance_score']}%[/{score_color}]"
+        )
+        console.print(
+            f"📊 [bold]Checks:[/bold] {s['statuses'].get('pass', 0)} pass, {s['statuses'].get('fail', 0)} fail, {s['statuses'].get('warning', 0)} warning"
+        )
 
     elif output == "json":
         import json
+
         output_str = json.dumps(report.to_dict(), indent=2)
         if output_file:
             Path(output_file).write_text(output_str)
@@ -368,6 +431,7 @@ def compliance(target, output, output_file, project_name):
 
 # ─── Rule Authoring ────────────────────────────────────────────────
 
+
 @main.group()
 def author():
     """Create and manage custom security rules."""
@@ -376,8 +440,29 @@ def author():
 
 @author.command("create")
 @click.option("--name", "-n", required=True, help="Rule name")
-@click.option("--severity", "-s", required=True, type=click.Choice(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]))
-@click.option("--category", "-c", required=True, type=click.Choice(["injection", "data_leak", "guardrails", "secrets", "config", "compliance", "model_safety", "pipeline"]))
+@click.option(
+    "--severity",
+    "-s",
+    required=True,
+    type=click.Choice(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]),
+)
+@click.option(
+    "--category",
+    "-c",
+    required=True,
+    type=click.Choice(
+        [
+            "injection",
+            "data_leak",
+            "guardrails",
+            "secrets",
+            "config",
+            "compliance",
+            "model_safety",
+            "pipeline",
+        ]
+    ),
+)
 @click.option("--pattern", "-p", required=True, help="Regex pattern")
 @click.option("--description", "-d", default="", help="Rule description")
 @click.option("--fix", "-f", default="", help="Suggested fix")
@@ -387,8 +472,12 @@ def author_create(name, severity, category, pattern, description, fix):
 
     rule_author = RuleAuthor()
     rule = rule_author.create_rule(
-        name=name, severity=severity, category=category,
-        pattern=pattern, description=description, fix=fix,
+        name=name,
+        severity=severity,
+        category=category,
+        pattern=pattern,
+        description=description,
+        fix=fix,
     )
     validation = RuleValidator.validate(rule)
     if not validation["valid"]:
@@ -420,7 +509,12 @@ def author_list():
     table.add_column("Severity")
     table.add_column("Category")
     for r in rules:
-        table.add_row(r.get("id", "?"), r.get("name", ""), r.get("severity", ""), r.get("category", ""))
+        table.add_row(
+            r.get("id", "?"),
+            r.get("name", ""),
+            r.get("severity", ""),
+            r.get("category", ""),
+        )
     console.print(table)
 
 
@@ -448,9 +542,12 @@ def author_validate(rule_id):
 
 # ─── Integrations ──────────────────────────────────────────────────
 
+
 @main.command()
 @click.argument("platform", type=click.Choice(["gitlab", "jenkins", "azure"]))
-@click.option("--target", "-t", type=click.Path(), default=".", help="Project directory")
+@click.option(
+    "--target", "-t", type=click.Path(), default=".", help="Project directory"
+)
 def integration(platform, target):
     """Generate CI/CD integration templates.
 
@@ -464,18 +561,19 @@ def integration(platform, target):
     """
     if platform == "gitlab":
         from aisentinel.integrations import GitLabCIIntegration
+
         path = GitLabCIIntegration.save_to_project(target)
         console.print(f"[green]✅ GitLab CI template saved to {path}[/green]")
     elif platform == "jenkins":
         from aisentinel.integrations import JenkinsIntegration
+
         path = JenkinsIntegration.save_to_project(target)
         console.print(f"[green]✅ Jenkins pipeline saved to {path}[/green]")
     elif platform == "azure":
         from aisentinel.integrations import AzureDevOpsIntegration
+
         path = AzureDevOpsIntegration.save_to_project(target)
         console.print(f"[green]✅ Azure DevOps pipeline saved to {path}[/green]")
-
-
 
 
 if __name__ == "__main__":

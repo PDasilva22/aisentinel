@@ -425,8 +425,11 @@ Subscribe to events for automated workflows:
 from aisentinel.saas.webhooks import WebhookManager
 
 wm = WebhookManager()
-wm.create_webhook("team_1", "https://hooks.slack.com/xxx",
-                   events=["scan.completed", "threat.detected"])
+wm.create_webhook(
+    "team_1",
+    "https://hooks.slack.com/xxx",
+    events=["scan.completed", "threat.detected"],
+)
 ```
 
 ---

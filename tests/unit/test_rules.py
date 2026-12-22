@@ -1,7 +1,5 @@
 """Tests for rules engine."""
 
-import pytest
-
 from aisentinel.rules import load_all_rules
 
 
@@ -20,10 +18,11 @@ class TestRules:
     def test_rules_have_required_fields(self):
         rules = load_all_rules()
         for rule in rules:
-            assert rule.id, f"Rule missing id"
+            assert rule.id, "Rule missing id"
             assert rule.name, f"Rule {rule.id} missing name"
-            assert rule.severity in ("critical", "high", "medium", "low"), \
+            assert rule.severity in ("critical", "high", "medium", "low"), (
                 f"Rule {rule.id} has invalid severity: {rule.severity}"
+            )
 
     def test_unique_rule_ids(self):
         rules = load_all_rules()

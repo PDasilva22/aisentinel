@@ -220,7 +220,7 @@ def _load_best_practice_rules() -> list[Rule]:
         Rule(
             id="AISEC-024",
             name="Insecure Fine-tuning Config",
-            severity="high", 
+            severity="high",
             description="Identifies potentially vulnerable fine-tuning configurations",
             category="best_practices",
         ),
@@ -243,6 +243,6 @@ def _load_best_practice_rules() -> list[Rule]:
             name="Insecure Webhook Integration",
             severity="high",
             description="Detects unsafe webhook configuration and integration patterns",
-            category="best_practices", 
+            category="best_practices",
         ),
     ]

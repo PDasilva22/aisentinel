@@ -21,10 +21,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
-
 from aisentinel.scanner import Finding, Rule
-
 
 # Common guardrail frameworks and their expected configurations
 GUARDRAILS_FRAMEWORKS = {
@@ -77,28 +74,32 @@ def validate_guardrails(
     frameworks_found = _detect_guardrails_frameworks(project_path)
 
     if not frameworks_found:
-        findings.append(Finding(
-            rule_id="AISEC-015",
-            name="No Guardrails Detected",
-            severity="medium",
-            message="No guardrails framework detected in project",
-            location=str(project_path),
-            remediation="Consider adding guardrails (Guardrails AI, NeMo, Llama Guard) for input/output validation.",
-        ))
+        findings.append(
+            Finding(
+                rule_id="AISEC-015",
+                name="No Guardrails Detected",
+                severity="medium",
+                message="No guardrails framework detected in project",
+                location=str(project_path),
+                remediation="Consider adding guardrails (Guardrails AI, NeMo, Llama Guard) for input/output validation.",
+            )
+        )
         return findings
 
     # Analyze coverage for each detected framework
     for framework in frameworks_found:
         coverage = _analyze_guardrails_coverage(project_path, framework)
         if coverage < 0.5:
-            findings.append(Finding(
-                rule_id="AISEC-015",
-                name="Insufficient Guardrails Coverage",
-                severity="medium",
-                message=f"{framework} detected but coverage is only {coverage:.0%} of attack vectors",
-                location=str(project_path),
-                remediation=f"Expand {framework} configuration to cover more attack vectors.",
-            ))
+            findings.append(
+                Finding(
+                    rule_id="AISEC-015",
+                    name="Insufficient Guardrails Coverage",
+                    severity="medium",
+                    message=f"{framework} detected but coverage is only {coverage:.0%} of attack vectors",
+                    location=str(project_path),
+                    remediation=f"Expand {framework} configuration to cover more attack vectors.",
+                )
+            )
 
     return findings
 

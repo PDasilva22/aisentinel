@@ -27,6 +27,7 @@ from typing import Any
 @dataclass
 class ComplianceCheck:
     """A single compliance check result."""
+
     check_id: str
     title: str
     category: str  # risk_classification, transparency, human_oversight, robustness, governance
@@ -41,6 +42,7 @@ class ComplianceCheck:
 @dataclass
 class ComplianceReport:
     """Full EU AI Act compliance report."""
+
     project_name: str = "unknown"
     project_path: str = ""
     checks: list[ComplianceCheck] = field(default_factory=list)
@@ -95,7 +97,12 @@ class ComplianceReport:
         ]
 
         for status, count in self.summary["statuses"].items():
-            icon = {"pass": "✅", "fail": "❌", "warning": "⚠️", "not_applicable": "⏭️"}.get(status, "•")
+            icon = {
+                "pass": "✅",
+                "fail": "❌",
+                "warning": "⚠️",
+                "not_applicable": "⏭️",
+            }.get(status, "•")
             lines.append(f"- {icon} **{status.title()}:** {count}")
 
         lines.extend(["", "## Detailed Checks", ""])
@@ -108,7 +115,12 @@ class ComplianceReport:
             lines.append(f"### {cat_name.replace('_', ' ').title()}")
             lines.append("")
             for c in checks:
-                icon = {"pass": "✅", "fail": "❌", "warning": "⚠️", "not_applicable": "⏭️"}.get(c.status, "•")
+                icon = {
+                    "pass": "✅",
+                    "fail": "❌",
+                    "warning": "⚠️",
+                    "not_applicable": "⏭️",
+                }.get(c.status, "•")
                 lines.append(f"- {icon} **{c.check_id}:** {c.title} ({c.article})")
                 if c.status == "fail":
                     lines.append(f"  - ❌ {c.description}")
@@ -140,7 +152,6 @@ COMPLIANCE_CHECKS = [
         status="not_applicable",
         description="Determine if AI system is classified as high-risk (biometrics, critical infrastructure, employment, etc.)",
     ),
-
     # Transparency (Articles 13-14)
     ComplianceCheck(
         check_id="EU-003",
@@ -167,7 +178,6 @@ COMPLIANCE_CHECKS = [
         description="AI-generated content must be machine-readable as artificially generated",
         remediation="Add watermarks, metadata tags, or labels indicating AI-generated content",
     ),
-
     # Human Oversight (Articles 14-15)
     ComplianceCheck(
         check_id="EU-006",
@@ -187,7 +197,6 @@ COMPLIANCE_CHECKS = [
         description="Must have ability to override or interrupt AI system at any time",
         remediation="Add kill switch and manual override controls",
     ),
-
     # Robustness & Security (Articles 15-16)
     ComplianceCheck(
         check_id="EU-008",
@@ -216,7 +225,6 @@ COMPLIANCE_CHECKS = [
         description="Ensure AI model integrity and prevent unauthorized modifications",
         remediation="Use model hashing, signatures, and verified supply chains (SafeTensors)",
     ),
-
     # Governance & Documentation (Articles 11, 17-18)
     ComplianceCheck(
         check_id="EU-011",
@@ -334,7 +342,10 @@ def _check_input_validation(path: Path) -> str:
             content = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(kw in content.lower() for kw in ["validate", "sanitize", "clean", "guardrail", "guard"]):
+        if any(
+            kw in content.lower()
+            for kw in ["validate", "sanitize", "clean", "guardrail", "guard"]
+        ):
             return "pass"
         if any(kw in content.lower() for kw in ["input", "prompt", "user"]):
             return "warning"
@@ -348,7 +359,10 @@ def _check_adversarial_protection(path: Path) -> str:
             content = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(kw in content.lower() for kw in ["adversarial", "robust", "injection", "guardrail", "guard"]):
+        if any(
+            kw in content.lower()
+            for kw in ["adversarial", "robust", "injection", "guardrail", "guard"]
+        ):
             return "pass"
     return "fail"
 
@@ -363,7 +377,10 @@ def _check_model_integrity(path: Path) -> str:
                     content = f2.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
                     continue
-                if any(kw in content.lower() for kw in ["hash", "checksum", "verify", "integrity"]):
+                if any(
+                    kw in content.lower()
+                    for kw in ["hash", "checksum", "verify", "integrity"]
+                ):
                     return "pass"
             return "warning"
     return "warning"
@@ -388,7 +405,9 @@ def _check_risk_management(path: Path) -> str:
             content = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(kw in content.lower() for kw in ["risk", "hazard", "mitigation", "safety"]):
+        if any(
+            kw in content.lower() for kw in ["risk", "hazard", "mitigation", "safety"]
+        ):
             return "pass"
     return "warning"
 
@@ -403,7 +422,9 @@ def _check_data_governance(path: Path) -> str:
                     content = f2.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
                     continue
-                if any(kw in content.lower() for kw in ["bias", "fairness", "representat"]):
+                if any(
+                    kw in content.lower() for kw in ["bias", "fairness", "representat"]
+                ):
                     return "pass"
             return "warning"
     return "warning"
@@ -416,7 +437,10 @@ def _check_logging(path: Path) -> str:
             content = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(kw in content for kw in ["logging.info", "logging.warning", "logging.error", "audit_log"]):
+        if any(
+            kw in content
+            for kw in ["logging.info", "logging.warning", "logging.error", "audit_log"]
+        ):
             return "pass"
     return "fail"
 
@@ -429,7 +453,10 @@ def _check_ai_labeling(path: Path) -> str:
                 content = f.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            if any(kw in content.lower() for kw in ["watermark", "ai_generated", "label", "disclaimer"]):
+            if any(
+                kw in content.lower()
+                for kw in ["watermark", "ai_generated", "label", "disclaimer"]
+            ):
                 return "pass"
     return "fail"
 
@@ -441,7 +468,10 @@ def _check_human_oversight(path: Path) -> str:
             content = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(kw in content.lower() for kw in ["human", "override", "approve", "review", "confirm"]):
+        if any(
+            kw in content.lower()
+            for kw in ["human", "override", "approve", "review", "confirm"]
+        ):
             return "pass"
         if any(kw in content.lower() for kw in ["auto", "automatic", "no_approval"]):
             return "fail"
@@ -455,7 +485,10 @@ def _check_override_capability(path: Path) -> str:
             content = f.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if any(kw in content.lower() for kw in ["override", "kill", "shutdown", "stop", "interrupt"]):
+        if any(
+            kw in content.lower()
+            for kw in ["override", "kill", "shutdown", "stop", "interrupt"]
+        ):
             return "pass"
     return "warning"
 
@@ -467,9 +500,7 @@ def _classify_risk_level(report: ComplianceReport) -> str:
 
     if fails >= 3:
         return "high"
-    elif fails >= 1:
-        return "limited"
-    elif warnings >= 3:
+    elif fails >= 1 or warnings >= 3:
         return "limited"
     else:
         return "minimal"

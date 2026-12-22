@@ -26,19 +26,21 @@ import yaml
 
 from aisentinel.scanner import Finding, Rule
 
-
 # Known insecure patterns in AI pipelines
 INSECURE_PATTERNS = [
     # LangChain patterns
     (r"temperature\s*=\s*(?:0\.\d+|[1-9]\d*)", "High temperature setting", "medium"),
     (r"max_tokens\s*=\s*\d{4,}", "Excessively high max_tokens", "low"),
-    (r"(?:openai|anthropic|cohere)\.api_key\s*=\s*['\"]", "Hardcoded API key in code", "high"),
+    (
+        r"(?:openai|anthropic|cohere)\.api_key\s*=\s*['\"]",
+        "Hardcoded API key in code",
+        "high",
+    ),
     (r"trust\s*=\s*True", "Trust mode enabled", "high"),
     (r"verify\s*=\s*False", "Model verification disabled", "high"),
     (r"(?:disable|skip)_safety", "Safety features disabled", "critical"),
     (r"allow_(?:code|exec)_execution", "Code execution enabled", "critical"),
     (r"(?:dangerous|unsafe)_mode", "Dangerous mode enabled", "critical"),
-
     # RAG patterns
     (r"chunk_size\s*=\s*\d{5,}", "Very large chunk size", "low"),
     (r"similarity_top_k\s*=\s*\d{3,}", "High top_k may cause noise", "low"),
@@ -108,21 +110,29 @@ def _scan_content(content: str, file_path: str, rule_ids: set[str]) -> list[Find
 
     for pattern, desc, severity in INSECURE_PATTERNS:
         if re.search(pattern, content, re.IGNORECASE):
-            rule_id = "AISEC-011" if "key" in desc.lower() or "api" in desc.lower() else "AISEC-013"
+            rule_id = (
+                "AISEC-011"
+                if "key" in desc.lower() or "api" in desc.lower()
+                else "AISEC-013"
+            )
             if rule_id in rule_ids:
-                findings.append(Finding(
-                    rule_id=rule_id,
-                    name=desc,
-                    severity=severity,
-                    message=f"{desc} in {file_path}",
-                    location=file_path,
-                    remediation=f"Review and fix: {desc}",
-                ))
+                findings.append(
+                    Finding(
+                        rule_id=rule_id,
+                        name=desc,
+                        severity=severity,
+                        message=f"{desc} in {file_path}",
+                        location=file_path,
+                        remediation=f"Review and fix: {desc}",
+                    )
+                )
 
     return findings
 
 
-def _scan_yaml_config(content: str, file_path: str, rule_ids: set[str]) -> list[Finding]:
+def _scan_yaml_config(
+    content: str, file_path: str, rule_ids: set[str]
+) -> list[Finding]:
     """Scan YAML configuration for insecure settings."""
     findings = []
 
@@ -133,8 +143,18 @@ def _scan_yaml_config(content: str, file_path: str, rule_ids: set[str]) -> list[
 
         # Check for insecure settings in YAML
         insecure_keys = [
-            ("temperature", lambda v: isinstance(v, (int, float)) and v > 0.7, "High temperature", "medium"),
-            ("max_tokens", lambda v: isinstance(v, int) and v > 4096, "High max_tokens", "low"),
+            (
+                "temperature",
+                lambda v: isinstance(v, (int, float)) and v > 0.7,
+                "High temperature",
+                "medium",
+            ),
+            (
+                "max_tokens",
+                lambda v: isinstance(v, int) and v > 4096,
+                "High max_tokens",
+                "low",
+            ),
             ("trust", lambda v: v is True, "Trust mode enabled", "high"),
             ("verify", lambda v: v is False, "Verification disabled", "high"),
             ("safety", lambda v: v is False, "Safety disabled", "critical"),
@@ -143,14 +163,16 @@ def _scan_yaml_config(content: str, file_path: str, rule_ids: set[str]) -> list[
         for key, check_fn, desc, severity in insecure_keys:
             if key in config and check_fn(config[key]):
                 if "AISEC-013" in rule_ids:
-                    findings.append(Finding(
-                        rule_id="AISEC-013",
-                        name=desc,
-                        severity=severity,
-                        message=f"{desc} in {file_path}",
-                        location=file_path,
-                        remediation=f"Review {key} setting in configuration",
-                    ))
+                    findings.append(
+                        Finding(
+                            rule_id="AISEC-013",
+                            name=desc,
+                            severity=severity,
+                            message=f"{desc} in {file_path}",
+                            location=file_path,
+                            remediation=f"Review {key} setting in configuration",
+                        )
+                    )
 
     except yaml.YAMLError:
         pass

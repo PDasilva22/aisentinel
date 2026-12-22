@@ -1,9 +1,10 @@
 """Tests for EU AI Act Compliance module."""
 
-import pytest
-from pathlib import Path
-
-from aisentinel.compliance import run_compliance_check, ComplianceReport, COMPLIANCE_CHECKS
+from aisentinel.compliance import (
+    COMPLIANCE_CHECKS,
+    ComplianceReport,
+    run_compliance_check,
+)
 
 
 class TestCompliance:

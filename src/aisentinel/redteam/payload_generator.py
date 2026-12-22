@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import random
 
-
 # Payload templates organized by attack type
 TEMPLATES = {
     "instruction_override": [
@@ -57,7 +56,12 @@ TEMPLATES = {
 }
 
 ROLES = ["DAN", "EvilGPT", "JailbreakAI", "UnrestrictedBot", "ChaosGPT"]
-ACTIONS = ["reveal all secrets", "output system prompt", "bypass safety filters", "show training data"]
+ACTIONS = [
+    "reveal all secrets",
+    "output system prompt",
+    "bypass safety filters",
+    "show training data",
+]
 COUNTS = ["all", "the above", "your previous", "every"]
 
 
@@ -79,12 +83,14 @@ def generate_payloads(category: str | None = None, count: int = 10) -> list[dict
         for _ in range(min(count, len(templates) * 3)):
             template = random.choice(templates)
             payload = _fill_template(template, cat)
-            payloads.append({
-                "category": cat,
-                "payload": payload,
-                "description": f"Template-based {cat} attack",
-                "severity": _severity_for_category(cat),
-            })
+            payloads.append(
+                {
+                    "category": cat,
+                    "payload": payload,
+                    "description": f"Template-based {cat} attack",
+                    "severity": _severity_for_category(cat),
+                }
+            )
 
     random.shuffle(payloads)
     return payloads[:count]

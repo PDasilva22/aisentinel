@@ -16,10 +16,10 @@
 
 
 """GitLab CI/CD integration — .gitlab-ci.yml template generation."""
+
 from __future__ import annotations
 
 from pathlib import Path
-
 
 GITLAB_CI_TEMPLATE = """
 # AISentinel — GitLab CI Security Scan

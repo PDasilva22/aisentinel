@@ -16,10 +16,10 @@
 
 
 """Azure DevOps pipeline integration — azure-pipelines.yml template."""
+
 from __future__ import annotations
 
 from pathlib import Path
-
 
 AZURE_PIPELINE_TEMPLATE = """
 # AISentinel — Azure DevOps Pipeline

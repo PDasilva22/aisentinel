@@ -24,7 +24,6 @@ from typing import Any
 
 import yaml
 
-
 DEFAULT_CONFIG = {
     "version": "1",
     "rules": {

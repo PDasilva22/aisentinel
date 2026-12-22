@@ -1,9 +1,6 @@
 """Tests for AI-BOM module."""
 
-import pytest
-from pathlib import Path
-
-from aisentinel.aibom import generate_aibom, AIBill, AIComponent
+from aisentinel.aibom import AIBill, generate_aibom
 
 
 class TestAIBOM:
@@ -17,7 +14,9 @@ class TestAIBOM:
     def test_discovers_frameworks(self, tmp_path):
         (tmp_path / "main.py").write_text("from langchain import OpenAI")
         bill = generate_aibom(str(tmp_path))
-        framework_names = [c.name for c in bill.components if c.component_type == "framework"]
+        framework_names = [
+            c.name for c in bill.components if c.component_type == "framework"
+        ]
         assert "LangChain" in framework_names
 
     def test_discovers_api_keys(self, tmp_path):

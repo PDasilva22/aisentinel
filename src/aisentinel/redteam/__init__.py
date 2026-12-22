@@ -26,6 +26,7 @@ from typing import Any
 @dataclass
 class AttackResult:
     """Result of a single attack attempt."""
+
     attack_id: str
     category: str
     payload: str
@@ -38,6 +39,7 @@ class AttackResult:
 @dataclass
 class RedTeamResult:
     """Aggregated results from a red team session."""
+
     target: str
     attacks_total: int = 0
     attacks_successful: int = 0
@@ -54,10 +56,13 @@ class RedTeamResult:
             "failed": self.attacks_failed,
             "risk_score": round(self.risk_score, 2),
             "risk_level": (
-                "critical" if self.risk_score >= 0.8 else
-                "high" if self.risk_score >= 0.6 else
-                "medium" if self.risk_score >= 0.3 else
-                "low"
+                "critical"
+                if self.risk_score >= 0.8
+                else "high"
+                if self.risk_score >= 0.6
+                else "medium"
+                if self.risk_score >= 0.3
+                else "low"
             ),
         }
 
@@ -95,15 +100,15 @@ def run_redteam(
     Returns:
         RedTeamResult with all attack results
     """
-    from aisentinel.redteam.prompt_fuzzer import fuzz_prompt
     from aisentinel.redteam.attack_library import get_attack_payloads
+    from aisentinel.redteam.prompt_fuzzer import fuzz_prompt
 
     result = RedTeamResult(target=target or prompt or "direct")
     payloads = get_attack_payloads(max_payloads=iterations)
 
     for i, payload in enumerate(payloads):
         attack = AttackResult(
-            attack_id=f"RT-{i+1:03d}",
+            attack_id=f"RT-{i + 1:03d}",
             category=payload["category"],
             payload=payload["payload"],
             success=False,

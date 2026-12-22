@@ -16,26 +16,29 @@
 
 
 """Rule authoring tools — create, validate, test custom rules."""
+
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 
 @dataclass
 class CustomRule:
     """User-authored custom rule."""
+
     id: str = ""
     name: str = ""
     description: str = ""
     severity: str = "MEDIUM"  # CRITICAL, HIGH, MEDIUM, LOW, INFO
-    category: str = "injection"  # injection, data_leak, guardrails, secrets, config, compliance
-    pattern: str = ""   # regex pattern
+    category: str = (
+        "injection"  # injection, data_leak, guardrails, secrets, config, compliance
+    )
+    pattern: str = ""  # regex pattern
     fix: str = ""
     reference: str = ""
     tags: list[str] = field(default_factory=list)
@@ -46,15 +49,23 @@ class CustomRule:
 
     def to_dict(self) -> dict:
         return {
-            "id": self.id, "name": self.name, "description": self.description,
-            "severity": self.severity, "category": self.category,
-            "pattern": self.pattern, "fix": self.fix, "reference": self.reference,
-            "tags": self.tags, "author": self.author, "version": self.version,
-            "created_at": self.created_at, "enabled": self.enabled,
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "severity": self.severity,
+            "category": self.category,
+            "pattern": self.pattern,
+            "fix": self.fix,
+            "reference": self.reference,
+            "tags": self.tags,
+            "author": self.author,
+            "version": self.version,
+            "created_at": self.created_at,
+            "enabled": self.enabled,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "CustomRule":
+    def from_dict(cls, data: dict) -> CustomRule:
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
     def compute_id(self) -> str:
@@ -125,8 +136,16 @@ class RuleValidator:
 
     VALID_SEVERITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}
     VALID_CATEGORIES = {
-        "injection", "data_leak", "guardrails", "secrets", "config",
-        "compliance", "model_safety", "pipeline", "access_control", "audit",
+        "injection",
+        "data_leak",
+        "guardrails",
+        "secrets",
+        "config",
+        "compliance",
+        "model_safety",
+        "pipeline",
+        "access_control",
+        "audit",
     }
 
     @classmethod
@@ -146,10 +165,14 @@ class RuleValidator:
             warnings.append("Rule description should be more descriptive")
 
         if rule.severity not in cls.VALID_SEVERITIES:
-            errors.append(f"Invalid severity '{rule.severity}'. Must be one of: {cls.VALID_SEVERITIES}")
+            errors.append(
+                f"Invalid severity '{rule.severity}'. Must be one of: {cls.VALID_SEVERITIES}"
+            )
 
         if rule.category not in cls.VALID_CATEGORIES:
-            warnings.append(f"Category '{rule.category}' is not standard. Valid: {cls.VALID_CATEGORIES}")
+            warnings.append(
+                f"Category '{rule.category}' is not standard. Valid: {cls.VALID_CATEGORIES}"
+            )
 
         try:
             re.compile(rule.pattern)
@@ -174,17 +197,21 @@ class RuleValidator:
             matched = bool(pattern.search(tc.get("content", "")))
             expected = tc.get("should_match", True)
             passed = matched == expected
-            results.append({
-                "test_case": i + 1,
-                "passed": passed,
-                "expected_match": expected,
-                "actual_match": matched,
-                "content_snippet": tc.get("content", "")[:100],
-            })
+            results.append(
+                {
+                    "test_case": i + 1,
+                    "passed": passed,
+                    "expected_match": expected,
+                    "actual_match": matched,
+                    "content_snippet": tc.get("content", "")[:100],
+                }
+            )
         total = len(results)
         passed_count = sum(1 for r in results if r["passed"])
         return {
-            "total": total, "passed": passed_count, "failed": total - passed_count,
+            "total": total,
+            "passed": passed_count,
+            "failed": total - passed_count,
             "success_rate": f"{(passed_count / total * 100):.1f}%" if total else "N/A",
             "details": results,
         }

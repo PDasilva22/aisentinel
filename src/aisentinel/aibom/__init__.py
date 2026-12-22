@@ -27,6 +27,7 @@ from typing import Any
 @dataclass
 class AIComponent:
     """A discovered AI component."""
+
     name: str
     component_type: str  # model, framework, dataset, api_key, embedding
     version: str = "unknown"
@@ -40,6 +41,7 @@ class AIComponent:
 @dataclass
 class AIBill:
     """AI Bill of Materials."""
+
     project_name: str = "unknown"
     project_path: str = ""
     components: list[AIComponent] = field(default_factory=list)
@@ -100,7 +102,9 @@ class AIBill:
             "specVersion": "1.5",
             "version": 1,
             "metadata": {
-                "tools": [{"vendor": "AISentinel", "name": "aisentinel", "version": "0.1.0"}],
+                "tools": [
+                    {"vendor": "AISentinel", "name": "aisentinel", "version": "0.1.0"}
+                ],
             },
             "components": components,
         }
@@ -144,6 +148,7 @@ def generate_aibom(target: str) -> AIBill:
         AIBill with discovered components
     """
     import time
+
     start = time.time()
 
     path = Path(target)
@@ -164,20 +169,30 @@ def generate_aibom(target: str) -> AIBill:
 def _scan_models(path: Path) -> list[AIComponent]:
     """Scan for model files."""
     components = []
-    model_extensions = {".gguf", ".ggml", ".safetensors", ".bin", ".pt", ".pth", ".onnx"}
+    model_extensions = {
+        ".gguf",
+        ".ggml",
+        ".safetensors",
+        ".bin",
+        ".pt",
+        ".pth",
+        ".onnx",
+    }
 
     for file_path in path.rglob("*"):
         if file_path.is_file() and file_path.suffix.lower() in model_extensions:
             if ".venv" in file_path.parts or "node_modules" in file_path.parts:
                 continue
 
-            components.append(AIComponent(
-                name=file_path.stem,
-                component_type="model",
-                source="local",
-                location=str(file_path.relative_to(path)),
-                metadata={"size_bytes": file_path.stat().st_size},
-            ))
+            components.append(
+                AIComponent(
+                    name=file_path.stem,
+                    component_type="model",
+                    source="local",
+                    location=str(file_path.relative_to(path)),
+                    metadata={"size_bytes": file_path.stat().st_size},
+                )
+            )
 
     return components
 
@@ -215,12 +230,14 @@ def _scan_frameworks(path: Path) -> list[AIComponent]:
         for key, (indicator, name) in _FRAMEWORK_INDICATORS.items():
             if indicator in content and key not in found_frameworks:
                 found_frameworks.add(key)
-                components.append(AIComponent(
-                    name=name,
-                    component_type="framework",
-                    source="detected",
-                    location=str(file_path.relative_to(path)),
-                ))
+                components.append(
+                    AIComponent(
+                        name=name,
+                        component_type="framework",
+                        source="detected",
+                        location=str(file_path.relative_to(path)),
+                    )
+                )
 
     return components
 
@@ -239,7 +256,14 @@ def _scan_api_keys(path: Path) -> list[AIComponent]:
     }
 
     for file_path in path.rglob("*"):
-        if file_path.is_file() and file_path.suffix in {".py", ".env", ".yaml", ".yml", ".json", ".toml"}:
+        if file_path.is_file() and file_path.suffix in {
+            ".py",
+            ".env",
+            ".yaml",
+            ".yml",
+            ".json",
+            ".toml",
+        }:
             if ".venv" in file_path.parts:
                 continue
 
@@ -250,11 +274,13 @@ def _scan_api_keys(path: Path) -> list[AIComponent]:
 
             for provider, (pattern, name) in key_patterns.items():
                 if re.search(pattern, content):
-                    components.append(AIComponent(
-                        name=f"{name} API Key",
-                        component_type="api_key",
-                        source=provider,
-                        location=str(file_path.relative_to(path)),
-                    ))
+                    components.append(
+                        AIComponent(
+                            name=f"{name} API Key",
+                            component_type="api_key",
+                            source=provider,
+                            location=str(file_path.relative_to(path)),
+                        )
+                    )
 
     return components

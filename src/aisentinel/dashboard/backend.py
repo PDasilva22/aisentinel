@@ -24,7 +24,6 @@ import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -60,6 +59,7 @@ def _init_db():
 
 _init_db()
 
+
 # Request/Response models
 class ScanRequest(BaseModel):
     target: str | None = None
@@ -77,9 +77,9 @@ templates = Jinja2Templates(directory=str(DIR / "templates"))
 @app.post("/api/scan")
 async def api_scan(request: ScanRequest) -> JSONResponse:
     """Run a real AISentinel scan."""
-    from aisentinel.scanner import run_scan
-    from aisentinel.redteam import run_redteam
     from aisentinel.compliance import run_compliance_check
+    from aisentinel.redteam import run_redteam
+    from aisentinel.scanner import run_scan
 
     timestamp = datetime.utcnow().isoformat()
 
@@ -115,30 +115,44 @@ async def api_scan(request: ScanRequest) -> JSONResponse:
         medium = summary.get("medium", 0)
         low = summary.get("low", 0)
         max_sev = {"critical": 1.0, "high": 0.75, "medium": 0.5, "low": 0.25}
-        risk_score = max((max_sev.get(f.severity, 0) for f in result.findings), default=0.0)
+        risk_score = max(
+            (max_sev.get(f.severity, 0) for f in result.findings), default=0.0
+        )
 
     # Save to database
     conn = sqlite3.connect(DATABASE_PATH)
     conn.execute(
         "INSERT INTO scans (target, scan_type, timestamp, findings_count, critical, high, medium, low, results_json, risk_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (request.target or request.prompt or "unknown", request.scan_type, timestamp,
-         findings_count, critical, high, medium, low, json.dumps(data), risk_score),
+        (
+            request.target or request.prompt or "unknown",
+            request.scan_type,
+            timestamp,
+            findings_count,
+            critical,
+            high,
+            medium,
+            low,
+            json.dumps(data),
+            risk_score,
+        ),
     )
     conn.commit()
     conn.close()
 
-    return JSONResponse(content={
-        "target": request.target or request.prompt or "unknown",
-        "scan_type": request.scan_type,
-        "timestamp": timestamp,
-        "findings_count": findings_count,
-        "critical": critical,
-        "high": high,
-        "medium": medium,
-        "low": low,
-        "risk_score": risk_score,
-        "results": data,
-    })
+    return JSONResponse(
+        content={
+            "target": request.target or request.prompt or "unknown",
+            "scan_type": request.scan_type,
+            "timestamp": timestamp,
+            "findings_count": findings_count,
+            "critical": critical,
+            "high": high,
+            "medium": medium,
+            "low": low,
+            "risk_score": risk_score,
+            "results": data,
+        }
+    )
 
 
 @app.get("/api/history")
@@ -146,26 +160,26 @@ async def api_history() -> JSONResponse:
     """Get scan history."""
     conn = sqlite3.connect(DATABASE_PATH)
     conn.row_factory = sqlite3.Row
-    rows = conn.execute(
-        "SELECT * FROM scans ORDER BY id DESC LIMIT 50"
-    ).fetchall()
+    rows = conn.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 50").fetchall()
     conn.close()
 
-    return JSONResponse(content=[
-        {
-            "id": r["id"],
-            "target": r["target"],
-            "scan_type": r["scan_type"],
-            "timestamp": r["timestamp"],
-            "findings_count": r["findings_count"],
-            "critical": r["critical"],
-            "high": r["high"],
-            "medium": r["medium"],
-            "low": r["low"],
-            "risk_score": r["risk_score"],
-        }
-        for r in rows
-    ])
+    return JSONResponse(
+        content=[
+            {
+                "id": r["id"],
+                "target": r["target"],
+                "scan_type": r["scan_type"],
+                "timestamp": r["timestamp"],
+                "findings_count": r["findings_count"],
+                "critical": r["critical"],
+                "high": r["high"],
+                "medium": r["medium"],
+                "low": r["low"],
+                "risk_score": r["risk_score"],
+            }
+            for r in rows
+        ]
+    )
 
 
 @app.get("/api/stats")
@@ -175,22 +189,28 @@ async def api_stats() -> JSONResponse:
     conn.row_factory = sqlite3.Row
 
     total = conn.execute("SELECT COUNT(*) as n FROM scans").fetchone()["n"]
-    critical_total = conn.execute("SELECT SUM(critical) as n FROM scans").fetchone()["n"] or 0
+    critical_total = (
+        conn.execute("SELECT SUM(critical) as n FROM scans").fetchone()["n"] or 0
+    )
     high_total = conn.execute("SELECT SUM(high) as n FROM scans").fetchone()["n"] or 0
-    medium_total = conn.execute("SELECT SUM(medium) as n FROM scans").fetchone()["n"] or 0
+    medium_total = (
+        conn.execute("SELECT SUM(medium) as n FROM scans").fetchone()["n"] or 0
+    )
 
     recent = conn.execute(
         "SELECT scan_type, COUNT(*) as n FROM scans GROUP BY scan_type"
     ).fetchall()
     conn.close()
 
-    return JSONResponse(content={
-        "total_scans": total,
-        "total_critical": critical_total,
-        "total_high": high_total,
-        "total_medium": medium_total,
-        "by_type": {r["scan_type"]: r["n"] for r in recent},
-    })
+    return JSONResponse(
+        content={
+            "total_scans": total,
+            "total_critical": critical_total,
+            "total_high": high_total,
+            "total_medium": medium_total,
+            "by_type": {r["scan_type"]: r["n"] for r in recent},
+        }
+    )
 
 
 @app.get("/", response_class=HTMLResponse)

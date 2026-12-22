@@ -1,13 +1,15 @@
 """Tests for CI/CD integrations — GitLab, Jenkins, Azure DevOps."""
-import tempfile
+
 import shutil
+import tempfile
 from pathlib import Path
+
+from aisentinel.integrations.azure_devops import AzureDevOpsIntegration
 from aisentinel.integrations.gitlab_ci import GitLabCIIntegration
 from aisentinel.integrations.jenkins import JenkinsIntegration
-from aisentinel.integrations.azure_devops import AzureDevOpsIntegration
-
 
 # ── GitLab CI ──
+
 
 def test_gitlab_generate():
     config = GitLabCIIntegration.generate_config()
@@ -50,6 +52,7 @@ def test_gitlab_docs():
 
 # ── Jenkins ──
 
+
 def test_jenkins_generate():
     config = JenkinsIntegration.generate_config()
     assert "pipeline" in config
@@ -75,6 +78,7 @@ def test_jenkins_docs():
 
 
 # ── Azure DevOps ──
+
 
 def test_azure_generate():
     config = AzureDevOpsIntegration.generate_config()

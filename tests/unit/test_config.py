@@ -1,9 +1,8 @@
 """Tests for configuration loader."""
 
-import pytest
 from pathlib import Path
 
-from aisentinel.config import load_config, DEFAULT_CONFIG
+from aisentinel.config import load_config
 
 
 class TestConfig:

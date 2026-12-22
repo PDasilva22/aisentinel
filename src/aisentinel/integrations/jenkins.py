@@ -16,10 +16,10 @@
 
 
 """Jenkins pipeline integration — Jenkinsfile template generation."""
+
 from __future__ import annotations
 
 from pathlib import Path
-
 
 JENKINS_TEMPLATE = """
 // AISentinel — Jenkins Pipeline

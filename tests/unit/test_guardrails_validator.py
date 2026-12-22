@@ -1,7 +1,6 @@
 """Tests for guardrails validator."""
 
 import pytest
-from pathlib import Path
 
 from aisentinel.rules import load_all_rules
 from aisentinel.scanner.guardrails_validator import validate_guardrails

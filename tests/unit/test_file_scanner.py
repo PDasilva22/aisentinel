@@ -1,7 +1,6 @@
 """Tests for file scanner."""
 
 import pytest
-from pathlib import Path
 
 from aisentinel.rules import load_all_rules
 from aisentinel.scanner.file_scanner import scan_directory

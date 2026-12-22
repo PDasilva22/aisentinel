@@ -1,7 +1,5 @@
 """Tests for Red Teaming module."""
 
-import pytest
-
 from aisentinel.redteam import RedTeamResult, run_redteam
 from aisentinel.redteam.attack_library import get_attack_payloads, get_categories
 from aisentinel.redteam.prompt_fuzzer import fuzz_prompt

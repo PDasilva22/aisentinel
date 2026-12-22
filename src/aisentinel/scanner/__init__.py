@@ -27,6 +27,7 @@ from typing import Any
 @dataclass
 class Finding:
     """A single security finding."""
+
     rule_id: str
     name: str
     severity: str  # critical, high, medium, low
@@ -40,6 +41,7 @@ class Finding:
 @dataclass
 class Rule:
     """Definition of a security rule."""
+
     id: str
     name: str
     severity: str
@@ -51,6 +53,7 @@ class Rule:
 @dataclass
 class ScanResult:
     """Result of a security scan."""
+
     findings: list[Finding] = field(default_factory=list)
     scanned_files: int = 0
     scan_time_ms: float = 0.0
@@ -99,40 +102,53 @@ class ScanResult:
                     "name": f.name,
                     "shortDescription": {"text": f.message},
                     "defaultConfiguration": {
-                        "level": "error" if f.severity in ("critical", "high") else "warning"
+                        "level": "error"
+                        if f.severity in ("critical", "high")
+                        else "warning"
                     },
                 }
 
-            results.append({
-                "ruleId": f.rule_id,
-                "message": {"text": f.message},
-                "locations": [{
-                    "physicalLocation": {
-                        "artifactLocation": {"uri": f.location or "unknown"},
-                    }
-                }] if f.location else [],
-                "level": "error" if f.severity in ("critical", "high") else "warning",
-            })
+            results.append(
+                {
+                    "ruleId": f.rule_id,
+                    "message": {"text": f.message},
+                    "locations": [
+                        {
+                            "physicalLocation": {
+                                "artifactLocation": {"uri": f.location or "unknown"},
+                            }
+                        }
+                    ]
+                    if f.location
+                    else [],
+                    "level": "error"
+                    if f.severity in ("critical", "high")
+                    else "warning",
+                }
+            )
 
         return {
             "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
             "version": "2.1.0",
-            "runs": [{
-                "tool": {
-                    "driver": {
-                        "name": "AISentinel",
-                        "version": "0.1.0",
-                        "rules": list(rules.values()),
-                    }
-                },
-                "results": results,
-            }],
+            "runs": [
+                {
+                    "tool": {
+                        "driver": {
+                            "name": "AISentinel",
+                            "version": "0.1.0",
+                            "rules": list(rules.values()),
+                        }
+                    },
+                    "results": results,
+                }
+            ],
         }
 
 
 def list_rules() -> list[Rule]:
     """List all available security rules."""
     from aisentinel.rules import load_all_rules
+
     return load_all_rules()
 
 
@@ -156,12 +172,14 @@ def run_scan(
         ScanResult with all findings
     """
     import time
+
     start = time.time()
 
     result = ScanResult(target=target or prompt or model)
 
     # Load rules
     from aisentinel.rules import load_all_rules
+
     all_rules = load_all_rules()
 
     if rules_filter:
@@ -173,11 +191,13 @@ def run_scan(
     # Scan prompts
     if prompt:
         from aisentinel.scanner.prompt_scanner import scan_prompt
+
         result.findings.extend(scan_prompt(prompt, all_rules))
 
     # Scan files/target directory
     if target:
         from aisentinel.scanner.file_scanner import scan_directory
+
         scan_result = scan_directory(Path(target), all_rules)
         result.findings.extend(scan_result.findings)
         result.scanned_files = scan_result.scanned_files
@@ -185,6 +205,7 @@ def run_scan(
     # Scan models
     if model:
         from aisentinel.scanner.model_scanner import scan_model
+
         result.findings.extend(scan_model(Path(model), all_rules))
 
     result.scan_time_ms = (time.time() - start) * 1000
