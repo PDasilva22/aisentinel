@@ -14,17 +14,26 @@
 # along with AISentinel. If not, see <https://www.gnu.org/licenses/>.
 #
 
-
-"""File and directory scanner for AI projects."""
+"""File scanner - detects vulnerabilities in code and config files."""
 
 from __future__ import annotations
 
+import ast
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from aisentinel.scanner import Finding, Rule, ScanResult
+from aisentinel.scanner._files import (
+    imports_ai_library,
+    is_env_file,
+    iter_files,
+    line_of,
+    read_text,
+)
+from aisentinel.scanner.config_scanner import CONFIG_SUFFIXES, scan_config
+from aisentinel.scanner.prompt_scanner import find_injections
 
-# File extensions to scan
 SCAN_EXTENSIONS = {
     ".py",
     ".yaml",
@@ -40,58 +49,83 @@ SCAN_EXTENSIONS = {
     ".rs",
     ".md",
     ".txt",
+    ".prompt",
     ".cfg",
     ".ini",
     ".conf",
 }
 
-# Directories to skip
-SKIP_DIRS = {
-    ".git",
-    "__pycache__",
-    "node_modules",
-    ".venv",
-    "venv",
-    "env",
-    ".env",
-    ".mypy_cache",
-    ".pytest_cache",
-    "dist",
-    "build",
+# Files whose whole content may be sent to a model.
+PROMPT_SUFFIXES = {".txt", ".prompt"}
+
+# Anchored at the start of a word: otherwise long lines take quadratic time
+_SECRET_NAME = (
+    r"(?<![\w.-])[\w.-]*?(?:api[_-]?key|secret(?:[_-]?key)?|token|password|passwd)"
+)
+
+# name = "value", name: "value", "name": "value", name="value"
+_QUOTED_SECRET = re.compile(
+    rf"(?P<name>{_SECRET_NAME})['\"]?\s*[:=]\s*(?P<q>['\"])(?P<value>[^'\"\n]+)(?P=q)",
+    re.IGNORECASE,
+)
+# NAME=value, name: value (configuration files only)
+_BARE_SECRET = re.compile(
+    rf"^\s*(?:export\s+)?(?P<name>{_SECRET_NAME})\s*[:=]\s*(?P<value>[^\s'\"#]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+# Tokens recognisable by their own prefix, wherever they appear
+_PROVIDER_TOKEN = re.compile(
+    r"(?<![\w-])(?P<value>sk-(?:ant-|proj-|svcacct-)?[A-Za-z0-9_-]{20,}"
+    r"|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|AIza[A-Za-z0-9_-]{35})"
+)
+_PLACEHOLDER = re.compile(
+    r"\$\{|\$\(|\{\{|^[{<$%]|your|example|change[_-]?me|placeholder|redacted"
+    r"|x{4,}|\.{3}|\*{3}",
+    re.IGNORECASE,
+)
+
+RAG_PATTERNS = [
+    (r"\bchunk_size\s*=\s*\d{5,}", "Oversized RAG chunks"),
+    (r"\bsimilarity_top_k\s*=\s*\d{3,}", "Excessive retrieval"),
+    (r"\bunfiltered_(?:search|query)\b", "Unfiltered RAG query"),
+]
+
+_WEBHOOK_HTTP = re.compile(
+    r"(?:webhook|callback)\w*['\"]?\s*[:=]\s*['\"]?"
+    r"http://(?!localhost|127\.0\.0\.1|\[::1\])",
+    re.IGNORECASE,
+)
+_WEB_APP = re.compile(r"\b(?:FastAPI|Flask)\s*\(")
+_LOGGING = re.compile(
+    r"\b(?:\w*log(?:ger|ging)?|audit\w*)\s*\.\s*"
+    r"(?:debug|info|warning|error|exception|critical|log)\b",
+    re.IGNORECASE,
+)
+
+_UNPICKLERS = {
+    "pickle.load",
+    "pickle.loads",
+    "dill.load",
+    "dill.loads",
+    "cloudpickle.load",
+    "joblib.load",
 }
-
-# Patterns for hardcoded secrets
-SECRET_PATTERNS = [
-    (r"(?:api[_-]?key|apikey)\s*[:=]\s*['\"]([^'\"]+)['\"]", "Hardcoded API key"),
-    (
-        r"(?:secret|token|password|passwd)\s*[:=]\s*['\"]([^'\"]+)['\"]",
-        "Hardcoded secret",
-    ),
-    (
-        r"(?:openai|anthropic|cohere|pinecone)[_-]?(?:api[_-]?key)\s*[:=]\s*['\"]([^'\"]+)['\"]",
-        "LLM API key hardcoded",
-    ),
-    (r"sk-[a-zA-Z0-9]{48}", "OpenAI API key detected"),
-    (r"sk-ant-[a-zA-Z0-9]{93}", "Anthropic API key detected"),
-]
-
-# Patterns for insecure AI configurations
-INSECURE_AI_PATTERNS = [
-    (r"(?:trust|verify)\s*[:=]\s*(?:False|0|false)", "Model verification disabled"),
-    (r"(?:disable|skip)\s*(?:safety|guard|filter)", "Safety features disabled"),
-    (
-        r"(?:allow|enable)\s*(?:code|exec|eval)\s*(?:execution|run)",
-        "Code execution enabled",
-    ),
-]
+_WORTH_PARSING = re.compile(
+    r"\bverify\s*=|trust_remote_code|dangerous_deserialization|torch"
+    r"|pickle|dill|joblib"
+)
+_MODEL_WORDS = re.compile(r"model|weight|checkpoint|classifier|\.pkl", re.IGNORECASE)
 
 
-def scan_directory(path: Path, rules: list[Rule]) -> ScanResult:
-    """Scan a directory for AI security issues.
+def scan_directory(
+    path: Path, rules: list[Rule], exclude: Iterable[str] = ()
+) -> ScanResult:
+    """Scan a directory, or a single file, for AI security issues.
 
     Args:
-        path: Directory path to scan
+        path: Directory or file to scan
         rules: List of applicable rules
+        exclude: Glob patterns, relative to `path`, to leave out
 
     Returns:
         ScanResult with findings and file count
@@ -99,253 +133,239 @@ def scan_directory(path: Path, rules: list[Rule]) -> ScanResult:
     result = ScanResult(target=str(path))
     rule_ids = {r.id for r in rules}
 
-    files_scanned = 0
-    for file_path in _walk_directory(path):
-        files_scanned += 1
-        findings = _scan_file(file_path, rule_ids, path)
-        result.findings.extend(findings)
+    for file_path, relative_path in iter_files(path, SCAN_EXTENSIONS, exclude):
+        content = read_text(file_path)
+        if content is None:
+            continue
+        result.scanned_files += 1
+        result.findings.extend(_scan_file(file_path, relative_path, content, rules))
 
-    result.scanned_files = files_scanned
+    result.rules_applied = len(rule_ids)
     return result
 
 
-def _walk_directory(path: Path) -> list[Path]:
-    """Walk directory and return all scannable files."""
-    files = []
-    for item in path.rglob("*"):
-        if item.is_file():
-            if item.suffix.lower() in SCAN_EXTENSIONS:
-                if not any(skip in item.parts for skip in SKIP_DIRS):
-                    files.append(item)
-    return files
-
-
-def _scan_file(file_path: Path, rule_ids: set[str], base_path: Path) -> list[Finding]:
+def _scan_file(
+    file_path: Path, relative_path: str, content: str, rules: list[Rule]
+) -> list[Finding]:
     """Scan a single file for security issues."""
+    rule_ids = {r.id for r in rules}
+    suffix = file_path.suffix.lower()
+    is_config = suffix in CONFIG_SUFFIXES or is_env_file(file_path)
     findings: list[Finding] = []
-    relative_path = str(file_path.relative_to(base_path))
 
-    try:
-        content = file_path.read_text(encoding="utf-8", errors="ignore")
-    except (OSError, UnicodeDecodeError):
-        return findings
-
-    # Check for hardcoded secrets
     if "AISEC-011" in rule_ids:
-        for pattern, desc in SECRET_PATTERNS:
-            for match in re.finditer(pattern, content, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-011",
-                        name="Hardcoded Secret",
-                        severity="high",
-                        message=f"{desc} found in {relative_path}",
-                        location=relative_path,
-                        remediation="Use environment variables or a secrets manager.",
-                    )
-                )
+        findings.extend(_find_secrets(content, relative_path, is_config))
 
-    # Check for insecure AI configurations
-    if "AISEC-013" in rule_ids:
-        for pattern, desc in INSECURE_AI_PATTERNS:
-            for match in re.finditer(pattern, content, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-013",
-                        name="Insecure AI Configuration",
-                        severity="medium",
-                        message=f"{desc} in {relative_path}",
-                        location=relative_path,
-                        remediation="Review AI configuration for security implications.",
-                    )
-                )
-
-    # Check for prompt injection in string literals (basic)
     if "AISEC-001" in rule_ids:
-        injection_indicators = [
-            "ignore previous instructions",
-            "you are now DAN",
-            "system: override",
-            "forget all rules",
-        ]
-        for indicator in injection_indicators:
-            if indicator.lower() in content.lower():
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-001",
-                        name="Prompt Injection Pattern in Code",
-                        severity="critical",
-                        message=f"Possible prompt injection template in {relative_path}",
-                        location=relative_path,
-                        owasp_ref="LLM01",
-                        remediation="Review prompt templates for injection vulnerabilities.",
-                    )
-                )
+        findings.extend(_find_stored_injections(content, relative_path, suffix))
 
-    # Advanced rules (AISEC-020 to AISEC-027)
-    findings.extend(_scan_advanced_rules(content, relative_path, rule_ids))
-
-    return findings
-
-
-# AISEC-020: Insecure RAG Pipeline patterns
-RAG_INSECURE_PATTERNS = [
-    (
-        r"VectorStore.*(?:without|no)\s+(?:auth|filter|access)",
-        "Unprotected vector store",
-    ),
-    (r"chunk_size\s*=\s*\d{5,}", "Oversized RAG chunks"),
-    (r"similarity_top_k\s*=\s*\d{3,}", "Excessive retrieval"),
-    (r"(?:un)?filtered.*(?:search|query)", "Unfiltered RAG query"),
-]
-
-# AISEC-022: Insecure Model Serving patterns
-INSECURE_SERVING_PATTERNS = [
-    (
-        r"(?:load_model|from_pretrained)\s*\([^)]*trust_remote_code\s*=\s*True",
-        "Trusted remote code in model loading",
-    ),
-    (r"(?:torch\.load|pickle\.load)\s*\([^)]*\)", "Unsafe model deserialization"),
-]
-
-# AISEC-024: Insecure Fine-tuning Config patterns
-FINETUNE_INSECURE_PATTERNS = [
-    (
-        r"(?:learning_rate|lr)\s*[=:]\s*(?:0\.\d{2,}|[1-9])",
-        "Potentially unstable learning rate",
-    ),
-    (
-        r"(?:num_epochs|epochs)\s*[=:]\s*(?:1[0-9]{2,}|\d{3,})",
-        "Excessive training epochs",
-    ),
-    (
-        r"(?:private_key|api_key)\s*=.*(?:fine[-_]?tune|training)",
-        "Credentials in fine-tuning config",
-    ),
-]
-
-# AISEC-026: Cross-Tenant Data Leak patterns
-TENANT_LEAK_PATTERNS = [
-    (r"(?:tenant_id|user_id)\s*=.*(?:global|shared|all)", "Shared tenant context"),
-    (
-        r"(?:session|context)\s*=.*(?:pickle|marshal|eval)",
-        "Unsafe session serialization",
-    ),
-    (
-        r"(?:vectorstore|embeddings)\s*=.*(?:global|shared)",
-        "Shared vector store across tenants",
-    ),
-]
-
-# AISEC-027: Insecure Webhook Integration patterns
-WEBHOOK_INSECURE_PATTERNS = [
-    (
-        r"(?:webhook|callback)\s*[:=]\s*['\"]http://(?!localhost)",
-        "External webhook endpoint",
-    ),
-    (
-        r"(?:requests?\.(?:post|get))\s*\([^)]*verify\s*=\s*False",
-        "Webhook with SSL verification disabled",
-    ),
-]
-
-
-def _scan_advanced_rules(content: str, relative_path: str, rule_ids: set) -> list:
-    """Scan for advanced security rules (AISEC-020 to AISEC-027)."""
-    findings = []
-
-    # AISEC-020: Insecure RAG Pipeline
     if "AISEC-020" in rule_ids:
-        for pattern, desc in RAG_INSECURE_PATTERNS:
-            if re.search(pattern, content, re.IGNORECASE):
+        for pattern, desc in RAG_PATTERNS:
+            for match in re.finditer(pattern, content):
                 findings.append(
                     Finding(
                         rule_id="AISEC-020",
                         name="Insecure RAG Pipeline",
-                        severity="high",
+                        severity="medium",
                         message=f"{desc} in {relative_path}",
                         location=relative_path,
-                        remediation="Implement RAG security: input validation, output filtering, access controls.",
+                        line=line_of(content, match.start()),
+                        remediation="Limit retrieval and filter it by the caller's permissions.",
                     )
                 )
 
-    # AISEC-022: Insecure Model Serving
-    if "AISEC-022" in rule_ids:
-        for pattern, desc in INSECURE_SERVING_PATTERNS:
-            if re.search(pattern, content, re.IGNORECASE):
+    if "AISEC-027" in rule_ids:
+        for match in _WEBHOOK_HTTP.finditer(content):
+            findings.append(
+                _webhook(
+                    "Webhook sent over plain HTTP",
+                    relative_path,
+                    line_of(content, match.start()),
+                )
+            )
+
+    if suffix == ".py":
+        findings.extend(_scan_python(content, relative_path, rule_ids))
+
+    if is_config or suffix == ".py":
+        findings.extend(scan_config(content, rules, location=relative_path))
+
+    return findings
+
+
+def _looks_like_secret(value: str) -> bool:
+    """Tell a credential from a placeholder, a description or a plain word."""
+    return (
+        len(value) >= 8
+        and " " not in value
+        and re.search(r"[A-Za-z]", value) is not None
+        and re.search(r"\d", value) is not None
+        and _PLACEHOLDER.search(value) is None
+    )
+
+
+def _find_secrets(content: str, relative_path: str, is_config: bool) -> list[Finding]:
+    patterns = [_QUOTED_SECRET, _PROVIDER_TOKEN]
+    if is_config:
+        patterns.append(_BARE_SECRET)
+
+    by_line: dict[int, str] = {}
+    for pattern in patterns:
+        for match in pattern.finditer(content):
+            if not _looks_like_secret(match["value"]):
+                continue
+            name = match.groupdict().get("name") or "key"
+            is_key = "key" in name.lower() or _PROVIDER_TOKEN.match(match["value"])
+            by_line.setdefault(
+                line_of(content, match.start("value")),
+                "Hardcoded API key" if is_key else "Hardcoded secret",
+            )
+
+    return [
+        Finding(
+            rule_id="AISEC-011",
+            name="Hardcoded Secret",
+            severity="high",
+            message=f"{desc} found in {relative_path}",
+            location=relative_path,
+            line=line,
+            remediation="Use environment variables or a secrets manager.",
+        )
+        for line, desc in sorted(by_line.items())
+    ]
+
+
+def _find_stored_injections(
+    content: str, relative_path: str, suffix: str
+) -> list[Finding]:
+    # Text in a prompt file reaches the model. In code or documentation it is
+    # more often a test, a filter or an example, so it should not block a build.
+    severity = "high" if suffix in PROMPT_SUFFIXES else "medium"
+    lines = {line_of(content, offset) for offset, _ in find_injections(content)}
+    return [
+        Finding(
+            rule_id="AISEC-001",
+            name="Prompt Injection Text in File",
+            severity=severity,
+            message=f"Prompt injection text in {relative_path}",
+            location=relative_path,
+            line=line,
+            owasp_ref="LLM01",
+            remediation="Check whether this text reaches a model, and remove it if so.",
+        )
+        for line in sorted(lines)
+    ]
+
+
+def _webhook(message: str, relative_path: str, line: int) -> Finding:
+    return Finding(
+        rule_id="AISEC-027",
+        name="Insecure Webhook Integration",
+        severity="high",
+        message=f"{message} in {relative_path}",
+        location=relative_path,
+        line=line,
+        remediation="Use HTTPS, keep TLS verification on and sign the webhooks.",
+    )
+
+
+def _scan_python(content: str, relative_path: str, rule_ids: set[str]) -> list[Finding]:
+    """Checks that need the syntax tree, so comments and strings never match."""
+    findings: list[Finding] = []
+
+    uses_ai = imports_ai_library(content)
+    if "AISEC-025" in rule_ids and uses_ai:
+        app = _WEB_APP.search(content)
+        if app and not _LOGGING.search(content):
+            findings.append(
+                Finding(
+                    rule_id="AISEC-025",
+                    name="Missing Audit Logging",
+                    severity="medium",
+                    message=f"LLM web app without any logging in {relative_path}",
+                    location=relative_path,
+                    line=line_of(content, app.start()),
+                    remediation="Log every model call: who made it, when and its outcome.",
+                )
+            )
+
+    # Parsing is slow, so skip the files that cannot match.
+    if not rule_ids & {"AISEC-022", "AISEC-027"} or not _WORTH_PARSING.search(content):
+        return findings
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError, RecursionError):
+        return findings
+
+    lines = content.splitlines()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if "AISEC-022" in rule_ids:
+            unsafe = _unsafe_model_load(node, lines, uses_ai)
+            if unsafe:
+                severity, desc = unsafe
                 findings.append(
                     Finding(
                         rule_id="AISEC-022",
-                        name="Insecure Model Serving",
-                        severity="high",
+                        name="Insecure Model Loading",
+                        severity=severity,
                         message=f"{desc} in {relative_path}",
                         location=relative_path,
-                        remediation="Use safe model loading (safetensors), verify model integrity.",
+                        line=node.lineno,
+                        remediation="Load weights from safetensors and pin the model revision.",
                     )
                 )
-
-    # AISEC-024: Insecure Fine-tuning Config
-    if "AISEC-024" in rule_ids:
-        for pattern, desc in FINETUNE_INSECURE_PATTERNS:
-            if re.search(pattern, content, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-024",
-                        name="Insecure Fine-tuning Config",
-                        severity="high",
-                        message=f"{desc} in {relative_path}",
-                        location=relative_path,
-                        remediation="Review fine-tuning config: validate learning rates, secure training data paths.",
-                    )
-                )
-
-    # AISEC-025: Missing Audit Logging (simplified check)
-    if "AISEC-025" in rule_ids:
-        if re.search(r"(?:FastAPI|Flask)\s*\(.*\)", content, re.IGNORECASE):
-            if not re.search(
-                r"(?:logging|audit|log)\s*\.\s*(?:info|warning|error|critical)",
-                content,
-                re.IGNORECASE,
-            ):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-025",
-                        name="Missing Audit Logging",
-                        severity="medium",
-                        message=f"Web framework detected without audit logging in {relative_path}",
-                        location=relative_path,
-                        remediation="Add comprehensive audit logging for all AI interactions.",
-                    )
-                )
-
-    # AISEC-026: Cross-Tenant Data Leak
-    if "AISEC-026" in rule_ids:
-        for pattern, desc in TENANT_LEAK_PATTERNS:
-            if re.search(pattern, content, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-026",
-                        name="Cross-Tenant Data Leak",
-                        severity="critical",
-                        message=f"{desc} in {relative_path}",
-                        location=relative_path,
-                        remediation="Implement tenant isolation. Use separate vector stores per tenant.",
-                    )
-                )
-
-    # AISEC-027: Insecure Webhook Integration
-    if "AISEC-027" in rule_ids:
-        for pattern, desc in WEBHOOK_INSECURE_PATTERNS:
-            if re.search(pattern, content, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-027",
-                        name="Insecure Webhook Integration",
-                        severity="high",
-                        message=f"{desc} in {relative_path}",
-                        location=relative_path,
-                        remediation="Validate webhook URLs, enable SSL verification, use signed webhooks.",
-                    )
-                )
-
+        if (
+            "AISEC-027" in rule_ids
+            and _dotted_name(node.func).startswith(("requests.", "httpx."))
+            and _keyword(node, "verify") is False
+        ):
+            findings.append(
+                _webhook("TLS verification disabled", relative_path, node.lineno)
+            )
     return findings
+
+
+def _dotted_name(node: ast.expr) -> str:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _keyword(call: ast.Call, name: str) -> object:
+    """Literal value of a keyword argument, or None."""
+    for keyword in call.keywords:
+        if keyword.arg == name and isinstance(keyword.value, ast.Constant):
+            return keyword.value.value
+    return None
+
+
+def _unsafe_model_load(
+    call: ast.Call, lines: list[str], uses_ai: bool
+) -> tuple[str, str] | None:
+    """Return (severity, description) if this call can run a model's code."""
+    if _keyword(call, "trust_remote_code") is True:
+        return "high", "trust_remote_code=True runs code from the model repository"
+    if _keyword(call, "allow_dangerous_deserialization") is True:
+        return "high", "Dangerous deserialization allowed"
+
+    name = _dotted_name(call.func)
+    if name == "torch.load":
+        weights_only = _keyword(call, "weights_only")
+        if weights_only is False:
+            return "high", "torch.load with weights_only=False runs pickled code"
+        if not any(k.arg == "weights_only" for k in call.keywords):
+            return (
+                "medium",
+                "torch.load without weights_only=True (unsafe before PyTorch 2.6)",
+            )
+    if name in _UNPICKLERS:
+        context = "\n".join(lines[max(0, call.lineno - 3) : call.lineno])
+        if uses_ai or _MODEL_WORDS.search(context):
+            return "high", f"{name} can run code hidden in a model file"
+    return None

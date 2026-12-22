@@ -26,6 +26,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from aisentinel.scanner import Finding
+from aisentinel.scanner._files import line_of
+
 
 @dataclass
 class CustomRule:
@@ -73,11 +76,53 @@ class CustomRule:
         return f"CUSTOM-{hashlib.md5(content.encode()).hexdigest()[:8].upper()}"
 
 
+def custom_rules_dir() -> Path:
+    return Path.home() / ".aisentinel" / "custom_rules"
+
+
+def load_custom_rules(directory: Path | None = None) -> list[CustomRule]:
+    """Load the enabled, valid rules that `aisentinel author create` saved."""
+    rules = []
+    for path in sorted((directory or custom_rules_dir()).glob("CUSTOM-*.json")):
+        try:
+            rule = CustomRule.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if rule.enabled and RuleValidator.validate(rule)["valid"]:
+            rules.append(rule)
+    return rules
+
+
+def match_custom_rules(
+    rules: list[CustomRule], content: str, location: str | None = None
+) -> list[Finding]:
+    """Apply custom rules to some text, at most one finding per rule and line."""
+    findings = []
+    for rule in rules:
+        matches = re.finditer(rule.pattern, content, re.IGNORECASE)
+        severity = rule.severity.lower()
+        for line in sorted({line_of(content, m.start()) for m in matches}):
+            findings.append(
+                Finding(
+                    rule_id=rule.id,
+                    name=rule.name,
+                    severity="low" if severity == "info" else severity,
+                    message=f"{rule.name}: {rule.description}"
+                    if rule.description
+                    else rule.name,
+                    location=location,
+                    line=line if location else None,
+                    remediation=rule.fix or None,
+                )
+            )
+    return findings
+
+
 class RuleAuthor:
     """Create, edit, export custom rules."""
 
     def __init__(self, output_dir: Path | None = None):
-        self.output_dir = output_dir or Path.home() / ".aisentinel" / "custom_rules"
+        self.output_dir = output_dir or custom_rules_dir()
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def create_rule(self, **kwargs) -> CustomRule:

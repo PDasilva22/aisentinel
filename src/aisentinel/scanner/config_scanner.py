@@ -14,112 +14,89 @@
 # along with AISentinel. If not, see <https://www.gnu.org/licenses/>.
 #
 
-
-"""Additional scanner for config and system-level security rules."""
+"""Configuration flags that switch a protection off."""
 
 from __future__ import annotations
 
-import json
 import re
 
 from aisentinel.scanner import Finding, Rule
+from aisentinel.scanner._files import is_ai_config, line_of
+
+CONFIG_SUFFIXES = {".yaml", ".yml", ".json", ".toml", ".ini", ".cfg", ".conf"}
+
+_OFF = r"['\"]?\s*[:=]\s*['\"]?(?:false|off|disabled|no)\b"
+_ON = r"['\"]?\s*[:=]\s*['\"]?(?:true|on|enabled|yes)\b"
+
+# (rule, name, severity, only in AI configuration, pattern, message, remediation)
+_FLAGS = [
+    (
+        "AISEC-024",
+        "Insecure Fine-tuning Config",
+        "medium",
+        True,
+        rf"\b(?:external_data_sources|model_merging){_ON}",
+        "Fine-tuning takes in unreviewed data or weights",
+        "Review where the training data and merged weights come from.",
+    ),
+    (
+        "AISEC-025",
+        "Missing Audit Logging",
+        "medium",
+        True,
+        rf"\b(?:audit(?:_?log(?:ging)?|_trail)?|logging){_OFF}",
+        "Logging is switched off",
+        "Enable audit logging for model calls.",
+    ),
+    (
+        "AISEC-026",
+        "Cross-Tenant Data Leak",
+        "critical",
+        False,
+        rf"\b(?:tenant_isolation{_OFF}|cross_tenant_access{_ON})",
+        "Tenant isolation is switched off",
+        "Turn tenant isolation back on.",
+    ),
+    (
+        "AISEC-027",
+        "Insecure Webhook Integration",
+        "high",
+        False,
+        rf"\b(?:webhook_verify{_OFF}|allow_unverified_webhooks{_ON})",
+        "Webhook verification is switched off",
+        "Verify the signature of every incoming webhook.",
+    ),
+]
 
 
-def scan_config(config_text: str, rules: list[Rule]) -> list[Finding]:
-    """Scan configuration files for security vulnerabilities.
+def scan_config(
+    config_text: str, rules: list[Rule], location: str | None = None
+) -> list[Finding]:
+    """Scan text for flags that switch a protection off.
 
     Args:
-        config_text: Configuration file content
+        config_text: Configuration file (or source) content
         rules: List of applicable rules
+        location: File the text comes from, for the report
 
     Returns:
         List of Finding objects
     """
-    findings: list[Finding] = []
     rule_ids = {r.id for r in rules}
+    ai_config = is_ai_config(config_text)
+    where = f" in {location}" if location else ""
 
-    # Check for Insecure Fine-tuning Config (AISEC-024)
-    if "AISEC-024" in rule_ids:
-        try:
-            config_data = json.loads(config_text)
-            # Check for overly permissive fine-tuning settings
-            if isinstance(config_data, dict):
-                # Look for keys that might indicate unsafe fine-tuning
-                risky_keys = [
-                    "data_augmentation",
-                    "external_data_sources",
-                    "weight_sharing",
-                    "model_merging",
-                ]
-                for key in risky_keys:
-                    if key in config_data and config_data[key]:
-                        findings.append(
-                            Finding(
-                                rule_id="AISEC-024",
-                                name="Insecure Fine-tuning Config",
-                                severity="high",
-                                message=f"Potentially risky fine-tuning configuration: {key} is enabled",
-                                remediation="Review and restrict fine-tuning parameters. Ensure data sources and augmentation are trustworthy.",
-                            )
-                        )
-        except (json.JSONDecodeError, TypeError):
-            pass
-
-    # Check for Missing Audit Logging (AISEC-025)
-    if "AISEC-025" in rule_ids:
-        logging_indicators = [
-            r"(?:log(?:ging)?)\s*=\s*(?:false|off|disabled)",
-            r"audit\s*(?:log|trail)\s*=\s*(?:false|off|disabled)",
-            r"monitoring\s*=\s*(?:false|off|disabled)",
-        ]
-        for pattern in logging_indicators:
-            if re.search(pattern, config_text, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-025",
-                        name="Missing Audit Logging",
-                        severity="medium",
-                        message="Audit logging appears to be disabled in configuration",
-                        remediation="Enable comprehensive audit logging for all AI system interactions.",
-                    )
-                )
-
-    # Cross-Tenant Data Leak Detection (AISEC-026)
-    if "AISEC-026" in rule_ids:
-        tenant_leak_patterns = [
-            r"tenant_isolation\s*=\s*(?:false|off|disabled)",
-            r"cross_tenant_access\s*=\s*(?:true|enabled)",
-            r"shared_resources\s*=\s*(?:true|enabled)",
-        ]
-        for pattern in tenant_leak_patterns:
-            if re.search(pattern, config_text, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-026",
-                        name="Cross-Tenant Data Leak",
-                        severity="critical",
-                        message="Configuration suggests potential cross-tenant data access",
-                        remediation="Implement strict tenant isolation. Ensure no cross-tenant data sharing.",
-                    )
-                )
-
-    # Insecure Webhook Integration (AISEC-027)
-    if "AISEC-027" in rule_ids:
-        webhook_insecurity_patterns = [
-            r"webhook_verify\s*=\s*(?:false|off|disabled)",
-            r"webhook_secret\s*=\s*(?:null|empty|'')",
-            r"allow_unverified_webhooks\s*=\s*(?:true|enabled)",
-        ]
-        for pattern in webhook_insecurity_patterns:
-            if re.search(pattern, config_text, re.IGNORECASE):
-                findings.append(
-                    Finding(
-                        rule_id="AISEC-027",
-                        name="Insecure Webhook Integration",
-                        severity="high",
-                        message="Webhook configuration shows potential security vulnerabilities",
-                        remediation="Enable webhook verification, use strong secrets, and validate all incoming webhook requests.",
-                    )
-                )
-
-    return findings
+    return [
+        Finding(
+            rule_id=rule_id,
+            name=name,
+            severity=severity,
+            message=f"{message}{where}",
+            location=location,
+            line=line_of(config_text, match.start()),
+            remediation=remediation,
+        )
+        for rule_id, name, severity, ai_only, pattern, message, remediation in _FLAGS
+        if rule_id in rule_ids and (ai_config or not ai_only)
+        for match in re.finditer(pattern, config_text, re.IGNORECASE)
+    ]

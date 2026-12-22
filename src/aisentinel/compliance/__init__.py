@@ -15,52 +15,66 @@
 #
 
 
-"""EU AI Act Compliance Module — audit AI systems against EU regulation."""
+"""EU AI Act checklist, with the hints a project's files give for each item.
+
+This is a starting point for a human review, not an audit: a keyword in the
+code does not prove compliance, and its absence does not prove a breach.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import re
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+from aisentinel.scanner._files import iter_files, line_of, read_text
+
+# What the tool can say about an item
+SIGNAL = "signal_found"  # something related is in the files
+NO_SIGNAL = "no_signal"  # nothing related was found
+MANUAL = "manual_review"  # cannot be told from the files at all
+
+ICONS = {SIGNAL: "🔎", NO_SIGNAL: "❔", MANUAL: "👤"}
+
+DISCLAIMER = (
+    "Keyword hints for a human review. This is not legal advice and does not "
+    "establish compliance or the risk class of the system."
+)
 
 
 @dataclass
 class ComplianceCheck:
-    """A single compliance check result."""
+    """One item of the checklist."""
 
     check_id: str
     title: str
-    category: str  # risk_classification, transparency, human_oversight, robustness, governance
-    article: str  # EU AI Act article reference
-    status: str  # pass, fail, warning, not_applicable
+    category: str
+    article: str  # Regulation (EU) 2024/1689
     description: str
-    evidence: str = ""
     remediation: str = ""
-    severity: str = "medium"
+    status: str = MANUAL
+    evidence: str = ""
 
 
 @dataclass
 class ComplianceReport:
-    """Full EU AI Act compliance report."""
+    """EU AI Act checklist for a project."""
 
     project_name: str = "unknown"
     project_path: str = ""
     checks: list[ComplianceCheck] = field(default_factory=list)
-    risk_level: str = "unknown"  # unacceptable, high, limited, minimal
 
     @property
     def summary(self) -> dict[str, Any]:
-        statuses: dict[str, int] = {}
+        statuses = {SIGNAL: 0, NO_SIGNAL: 0, MANUAL: 0}
         for c in self.checks:
-            statuses[c.status] = statuses.get(c.status, 0) + 1
+            statuses[c.status] += 1
         return {
             "project": self.project_name,
             "total_checks": len(self.checks),
             "statuses": statuses,
-            "risk_level": self.risk_level,
-            "compliance_score": round(
-                statuses.get("pass", 0) / max(len(self.checks), 1) * 100, 1
-            ),
+            "disclaimer": DISCLAIMER,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -86,51 +100,37 @@ class ComplianceReport:
     def to_markdown(self) -> str:
         """Generate human-readable markdown report."""
         lines = [
-            f"# EU AI Act Compliance Report — {self.project_name}",
+            f"# EU AI Act checklist — {self.project_name}",
             "",
-            f"**Risk Level:** {self.risk_level.upper()}",
-            f"**Compliance Score:** {self.summary['compliance_score']}%",
-            f"**Checks:** {self.summary['total_checks']}",
-            "",
-            "## Summary",
+            f"> {DISCLAIMER}",
             "",
         ]
-
         for status, count in self.summary["statuses"].items():
-            icon = {
-                "pass": "✅",
-                "fail": "❌",
-                "warning": "⚠️",
-                "not_applicable": "⏭️",
-            }.get(status, "•")
-            lines.append(f"- {icon} **{status.title()}:** {count}")
-
-        lines.extend(["", "## Detailed Checks", ""])
+            lines.append(f"- {ICONS[status]} {_label(status)}: {count}")
+        lines.append("")
 
         categories: dict[str, list[ComplianceCheck]] = {}
         for c in self.checks:
             categories.setdefault(c.category, []).append(c)
 
-        for cat_name, checks in sorted(categories.items()):
-            lines.append(f"### {cat_name.replace('_', ' ').title()}")
-            lines.append("")
+        for category, checks in sorted(categories.items()):
+            lines.extend([f"## {_label(category)}", ""])
             for c in checks:
-                icon = {
-                    "pass": "✅",
-                    "fail": "❌",
-                    "warning": "⚠️",
-                    "not_applicable": "⏭️",
-                }.get(c.status, "•")
-                lines.append(f"- {icon} **{c.check_id}:** {c.title} ({c.article})")
-                if c.status == "fail":
-                    lines.append(f"  - ❌ {c.description}")
-                    if c.remediation:
-                        lines.append(f"  - 🔧 {c.remediation}")
-                elif c.status == "warning":
-                    lines.append(f"  - ⚠️ {c.description}")
+                lines.append(
+                    f"- {ICONS[c.status]} **{c.check_id}** {c.title} "
+                    f"({c.article}): {_label(c.status).lower()}"
+                )
+                lines.append(f"  - {c.description}")
+                if c.evidence:
+                    lines.append(f"  - Hint: `{c.evidence}`")
+                elif c.remediation:
+                    lines.append(f"  - {c.remediation}")
             lines.append("")
-
         return "\n".join(lines)
+
+
+def _label(name: str) -> str:
+    return name.replace("_", " ").capitalize()
 
 
 # EU AI Act compliance checks
@@ -141,50 +141,44 @@ COMPLIANCE_CHECKS = [
         title="Prohibited AI Practices Check",
         category="risk_classification",
         article="Article 5",
-        status="not_applicable",
         description="Ensure AI system does not engage in prohibited practices (social scoring, subliminal manipulation, etc.)",
     ),
     ComplianceCheck(
         check_id="EU-002",
         title="High-Risk Classification",
         category="risk_classification",
-        article="Articles 6-7",
-        status="not_applicable",
+        article="Article 6",
         description="Determine if AI system is classified as high-risk (biometrics, critical infrastructure, employment, etc.)",
     ),
-    # Transparency (Articles 13-14)
+    # Transparency (Articles 13 and 50)
     ComplianceCheck(
         check_id="EU-003",
         title="System Transparency",
         category="transparency",
         article="Article 13",
-        status="pass",
         description="AI system must be designed to be sufficiently transparent for users to interpret and use outputs appropriately",
     ),
     ComplianceCheck(
         check_id="EU-004",
         title="User Notification",
         category="transparency",
-        article="Article 14",
-        status="pass",
+        article="Article 50(1)",
         description="Users must be informed they are interacting with an AI system",
     ),
     ComplianceCheck(
         check_id="EU-005",
         title="AI-Generated Content Labeling",
         category="transparency",
-        article="Article 52(1)",
-        status="fail",
+        article="Article 50(2)",
         description="AI-generated content must be machine-readable as artificially generated",
         remediation="Add watermarks, metadata tags, or labels indicating AI-generated content",
     ),
-    # Human Oversight (Articles 14-15)
+    # Human Oversight (Article 14)
     ComplianceCheck(
         check_id="EU-006",
         title="Human Oversight Mechanism",
         category="human_oversight",
         article="Article 14",
-        status="warning",
         description="High-risk AI must allow effective human oversight including ability to override or interrupt",
         remediation="Implement human-in-the-loop review for critical AI decisions",
     ),
@@ -192,18 +186,16 @@ COMPLIANCE_CHECKS = [
         check_id="EU-007",
         title="Override Capability",
         category="human_oversight",
-        article="Article 14(3)",
-        status="warning",
+        article="Article 14(4)(e)",
         description="Must have ability to override or interrupt AI system at any time",
         remediation="Add kill switch and manual override controls",
     ),
-    # Robustness & Security (Articles 15-16)
+    # Robustness & Security (Article 15)
     ComplianceCheck(
         check_id="EU-008",
         title="Input Data Validation",
         category="robustness",
         article="Article 15",
-        status="fail",
         description="AI system must be robust against errors, faults, and inconsistencies in input data",
         remediation="Implement input validation, sanitization, and guardrails",
     ),
@@ -212,7 +204,6 @@ COMPLIANCE_CHECKS = [
         title="Adversarial Attack Resilience",
         category="robustness",
         article="Article 15",
-        status="fail",
         description="System must be resilient against attempts by unauthorized third parties to alter use or performance",
         remediation="Implement adversarial robustness testing, prompt injection protection",
     ),
@@ -221,17 +212,15 @@ COMPLIANCE_CHECKS = [
         title="Model Integrity Verification",
         category="robustness",
         article="Article 15",
-        status="warning",
         description="Ensure AI model integrity and prevent unauthorized modifications",
         remediation="Use model hashing, signatures, and verified supply chains (SafeTensors)",
     ),
-    # Governance & Documentation (Articles 11, 17-18)
+    # Governance & Documentation
     ComplianceCheck(
         check_id="EU-011",
         title="Technical Documentation",
         category="governance",
         article="Article 11",
-        status="warning",
         description="Maintain comprehensive technical documentation of the AI system",
         remediation="Generate and maintain AI-BOM, model cards, and system documentation",
     ),
@@ -240,16 +229,14 @@ COMPLIANCE_CHECKS = [
         title="Risk Management System",
         category="governance",
         article="Article 9",
-        status="warning",
         description="Establish and implement a risk management system for the AI",
-        remediation="Use AISentinel continuously to identify and mitigate AI risks",
+        remediation="Keep a risk register and review it at every release",
     ),
     ComplianceCheck(
         check_id="EU-013",
         title="Data Governance",
         category="governance",
         article="Article 10",
-        status="warning",
         description="Training data must be relevant, representative, and free of errors",
         remediation="Implement data validation, bias detection, and dataset documentation",
     ),
@@ -258,7 +245,6 @@ COMPLIANCE_CHECKS = [
         title="Logging & Audit Trail",
         category="governance",
         article="Article 12",
-        status="fail",
         description="AI system must allow automatic recording of events (logs) throughout lifecycle",
         remediation="Implement comprehensive logging for all AI interactions and decisions",
     ),
@@ -267,240 +253,90 @@ COMPLIANCE_CHECKS = [
         title="Post-Market Monitoring",
         category="governance",
         article="Article 72",
-        status="pass",
         description="Establish post-market monitoring system for AI system in operation",
-        remediation="Use AISentinel for continuous security monitoring",
+        remediation="Define what is monitored in production and who reviews it",
     ),
 ]
+
+
+# check -> (file suffixes, words that hint the topic was considered)
+SIGNALS: dict[str, tuple[set[str], str]] = {
+    "EU-005": (
+        {".py", ".yaml", ".yml", ".json"},
+        r"watermark\w*|ai[-_ ]generated|c2pa|synthid",
+    ),
+    "EU-006": (
+        {".py"},
+        r"human_in_the_loop|human_review\w*|human_approval|require_approval|interrupt_before",
+    ),
+    "EU-007": ({".py"}, r"kill_switch|emergency_stop|manual_override"),
+    "EU-008": (
+        {".py"},
+        r"(?:validate|sanitize)_\w*(?:input|prompt|message|request)\w*|input_guard\w*",
+    ),
+    "EU-009": (
+        {".py"},
+        r"prompt_injection\w*|adversarial\w*|nemoguardrails|llm_guard|jailbreak\w*",
+    ),
+    "EU-010": ({".py"}, r"sha256|checksum|safetensors|verify_signature"),
+    "EU-012": ({".md"}, r"risk (?:register|assessment|management)"),
+    "EU-013": (
+        {".py", ".md"},
+        r"data card|datasheet|bias (?:test|audit|evaluation)\w*",
+    ),
+    "EU-014": ({".py"}, r"audit_log\w*|log(?:ger|ging)\.(?:info|warning|error)"),
+}
+DOCUMENTATION = {"MODEL_CARD.md", "DATA_CARD.md", "SYSTEM_DESIGN.md", "README.md"}
 
 
 def run_compliance_check(
     target: str,
     project_name: str | None = None,
 ) -> ComplianceReport:
-    """Run EU AI Act compliance checks against a project.
+    """Fill in the EU AI Act checklist with hints from a project's files.
 
     Args:
         target: Path to the project directory
         project_name: Optional project name
 
     Returns:
-        ComplianceReport with check results
+        ComplianceReport with one entry per item
     """
     path = Path(target)
-    report = ComplianceReport(
-        project_name=project_name or path.name,
+    evidence = _find_signals(path)
+    documents = sorted(name for name in DOCUMENTATION if (path / name).is_file())
+    if documents:
+        evidence["EU-011"] = ", ".join(documents)
+
+    assessable = {*SIGNALS, "EU-011"}
+    checks = []
+    for template in COMPLIANCE_CHECKS:
+        status = MANUAL
+        if template.check_id in assessable:
+            status = SIGNAL if template.check_id in evidence else NO_SIGNAL
+        checks.append(
+            replace(
+                template, status=status, evidence=evidence.get(template.check_id, "")
+            )
+        )
+    return ComplianceReport(
+        project_name=project_name or path.resolve().name,
         project_path=str(path),
+        checks=checks,
     )
 
-    # Run each check
-    for check_template in COMPLIANCE_CHECKS:
-        check = ComplianceCheck(
-            check_id=check_template.check_id,
-            title=check_template.title,
-            category=check_template.category,
-            article=check_template.article,
-            status=check_template.status,
-            description=check_template.description,
-            remediation=check_template.remediation,
-        )
 
-        # Dynamic checks based on actual project content
-        if check.check_id == "EU-008":
-            check.status = _check_input_validation(path)
-        elif check.check_id == "EU-009":
-            check.status = _check_adversarial_protection(path)
-        elif check.check_id == "EU-010":
-            check.status = _check_model_integrity(path)
-        elif check.check_id == "EU-011":
-            check.status = _check_documentation(path)
-        elif check.check_id == "EU-012":
-            check.status = _check_risk_management(path)
-        elif check.check_id == "EU-013":
-            check.status = _check_data_governance(path)
-        elif check.check_id == "EU-014":
-            check.status = _check_logging(path)
-        elif check.check_id == "EU-005":
-            check.status = _check_ai_labeling(path)
-        elif check.check_id == "EU-006":
-            check.status = _check_human_oversight(path)
-        elif check.check_id == "EU-007":
-            check.status = _check_override_capability(path)
-
-        report.checks.append(check)
-
-    # Determine risk level
-    report.risk_level = _classify_risk_level(report)
-
-    return report
-
-
-def _check_input_validation(path: Path) -> str:
-    """Check if input validation exists."""
-    for f in path.rglob("*.py"):
-        try:
-            content = f.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        if any(
-            kw in content.lower()
-            for kw in ["validate", "sanitize", "clean", "guardrail", "guard"]
-        ):
-            return "pass"
-        if any(kw in content.lower() for kw in ["input", "prompt", "user"]):
-            return "warning"
-    return "fail"
-
-
-def _check_adversarial_protection(path: Path) -> str:
-    """Check for adversarial robustness."""
-    for f in path.rglob("*.py"):
-        try:
-            content = f.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        if any(
-            kw in content.lower()
-            for kw in ["adversarial", "robust", "injection", "guardrail", "guard"]
-        ):
-            return "pass"
-    return "fail"
-
-
-def _check_model_integrity(path: Path) -> str:
-    """Check for model integrity verification."""
-    for f in path.rglob("*"):
-        if f.suffix in {".gguf", ".safetensors", ".bin", ".pt", ".pth"}:
-            # Model file found — check if there's verification
-            for f2 in path.rglob("*.py"):
-                try:
-                    content = f2.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                if any(
-                    kw in content.lower()
-                    for kw in ["hash", "checksum", "verify", "integrity"]
-                ):
-                    return "pass"
-            return "warning"
-    return "warning"
-
-
-def _check_documentation(path: Path) -> str:
-    """Check for technical documentation."""
-    doc_files = {"README.md", "MODEL_CARD.md", "DATA_CARD.md", "SYSTEM_DESIGN.md"}
-    found = set()
-    for f in path.iterdir():
-        if f.name in doc_files:
-            found.add(f.name)
-    if "README.md" in found:
-        return "warning"
-    return "fail"
-
-
-def _check_risk_management(path: Path) -> str:
-    """Check for risk management practices."""
-    for f in path.rglob("*.py"):
-        try:
-            content = f.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        if any(
-            kw in content.lower() for kw in ["risk", "hazard", "mitigation", "safety"]
-        ):
-            return "pass"
-    return "warning"
-
-
-def _check_data_governance(path: Path) -> str:
-    """Check for data governance."""
-    for f in path.rglob("*"):
-        if f.suffix in {".csv", ".jsonl", ".parquet"}:
-            # Dataset found
-            for f2 in path.rglob("*.py"):
-                try:
-                    content = f2.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                if any(
-                    kw in content.lower() for kw in ["bias", "fairness", "representat"]
-                ):
-                    return "pass"
-            return "warning"
-    return "warning"
-
-
-def _check_logging(path: Path) -> str:
-    """Check for audit logging."""
-    for f in path.rglob("*.py"):
-        try:
-            content = f.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        if any(
-            kw in content
-            for kw in ["logging.info", "logging.warning", "logging.error", "audit_log"]
-        ):
-            return "pass"
-    return "fail"
-
-
-def _check_ai_labeling(path: Path) -> str:
-    """Check for AI-generated content labeling."""
-    for f in path.rglob("*"):
-        if f.suffix in {".py", ".yaml", ".yml", ".json"}:
-            try:
-                content = f.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
+def _find_signals(path: Path) -> dict[str, str]:
+    """First "file:line: match" found for each item."""
+    evidence: dict[str, str] = {}
+    suffixes = set().union(*(s for s, _ in SIGNALS.values()))
+    for file_path, relative_path in iter_files(path, suffixes):
+        content = read_text(file_path) or ""
+        for check_id, (wanted, pattern) in SIGNALS.items():
+            if check_id in evidence or file_path.suffix.lower() not in wanted:
                 continue
-            if any(
-                kw in content.lower()
-                for kw in ["watermark", "ai_generated", "label", "disclaimer"]
-            ):
-                return "pass"
-    return "fail"
-
-
-def _check_human_oversight(path: Path) -> str:
-    """Check for human oversight mechanisms."""
-    for f in path.rglob("*.py"):
-        try:
-            content = f.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        if any(
-            kw in content.lower()
-            for kw in ["human", "override", "approve", "review", "confirm"]
-        ):
-            return "pass"
-        if any(kw in content.lower() for kw in ["auto", "automatic", "no_approval"]):
-            return "fail"
-    return "warning"
-
-
-def _check_override_capability(path: Path) -> str:
-    """Check for override/kill switch capability."""
-    for f in path.rglob("*.py"):
-        try:
-            content = f.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            continue
-        if any(
-            kw in content.lower()
-            for kw in ["override", "kill", "shutdown", "stop", "interrupt"]
-        ):
-            return "pass"
-    return "warning"
-
-
-def _classify_risk_level(report: ComplianceReport) -> str:
-    """Classify overall risk level based on compliance findings."""
-    fails = sum(1 for c in report.checks if c.status == "fail")
-    warnings = sum(1 for c in report.checks if c.status == "warning")
-
-    if fails >= 3:
-        return "high"
-    elif fails >= 1 or warnings >= 3:
-        return "limited"
-    else:
-        return "minimal"
+            match = re.search(rf"\b(?:{pattern})\b", content, re.IGNORECASE)
+            if match:
+                line = line_of(content, match.start())
+                evidence[check_id] = f"{relative_path}:{line}: {match.group()}"
+    return evidence

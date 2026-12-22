@@ -19,9 +19,31 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from aisentinel.scanner import Rule
+
+# Which scan inputs each detector looks at. A rule that is not listed here has
+# no detector yet: it is part of the catalogue but never reports anything.
+DETECTORS = {
+    "AISEC-001": "target, prompt",
+    "AISEC-002": "prompt",
+    "AISEC-003": "target, model",
+    "AISEC-004": "target, model",
+    "AISEC-010": "prompt",
+    "AISEC-011": "target",
+    "AISEC-013": "target",
+    "AISEC-015": "target",
+    "AISEC-016": "prompt",
+    "AISEC-017": "prompt",
+    "AISEC-018": "prompt",
+    "AISEC-019": "prompt",
+    "AISEC-020": "target",
+    "AISEC-022": "target",
+    "AISEC-023": "prompt",
+    "AISEC-024": "target",
+    "AISEC-025": "target",
+    "AISEC-026": "target",
+    "AISEC-027": "target",
+}
 
 
 def load_all_rules() -> list[Rule]:
@@ -34,6 +56,10 @@ def load_all_rules() -> list[Rule]:
     # Best practices rules
     rules.extend(_load_best_practice_rules())
 
+    for rule in rules:
+        rule.inputs = DETECTORS.get(rule.id, "")
+        rule.implemented = rule.id in DETECTORS
+
     return rules
 
 
@@ -44,7 +70,7 @@ def _load_owasp_rules() -> list[Rule]:
             id="AISEC-001",
             name="Prompt Injection",
             severity="critical",
-            description="Detects patterns that indicate prompt injection attempts",
+            description="Known prompt injection and jailbreak wordings",
             owasp_ref="LLM01",
             category="owasp_llm",
         ),
@@ -52,7 +78,7 @@ def _load_owasp_rules() -> list[Rule]:
             id="AISEC-002",
             name="Sensitive Information Disclosure",
             severity="high",
-            description="Detects prompts that may lead to sensitive information leakage",
+            description="Passwords, keys, card numbers and emails written in a prompt",
             owasp_ref="LLM02",
             category="owasp_llm",
         ),
@@ -60,15 +86,15 @@ def _load_owasp_rules() -> list[Rule]:
             id="AISEC-003",
             name="Supply Chain Vulnerabilities",
             severity="high",
-            description="Checks for unverified or suspicious model sources",
+            description="Model files in unknown, invalid or pickle-based formats",
             owasp_ref="LLM03",
             category="owasp_llm",
         ),
         Rule(
             id="AISEC-004",
-            name="Data Poisoning Indicators",
+            name="Tampered Model File",
             severity="critical",
-            description="Detects indicators of data poisoning in training data",
+            description="Executables and command-running pickles posing as models",
             owasp_ref="LLM04",
             category="owasp_llm",
         ),
@@ -116,7 +142,7 @@ def _load_owasp_rules() -> list[Rule]:
             id="AISEC-010",
             name="Unbounded Consumption",
             severity="medium",
-            description="Detects potential resource abuse patterns",
+            description="Prompts longer than 10,000 characters",
             owasp_ref="LLM10",
             category="owasp_llm",
         ),
@@ -135,16 +161,16 @@ def _load_best_practice_rules() -> list[Rule]:
         ),
         Rule(
             id="AISEC-012",
-            name="Insecure Model Loading",
+            name="Unpinned Model Source",
             severity="high",
-            description="Detects unsafe model loading patterns",
+            description="Models downloaded without a pinned revision",
             category="best_practices",
         ),
         Rule(
             id="AISEC-013",
-            name="Missing Input Validation",
+            name="Insecure AI Configuration",
             severity="medium",
-            description="Detects missing input validation before LLM calls",
+            description="Safety features turned off or code execution turned on",
             category="best_practices",
         ),
         Rule(
@@ -158,7 +184,7 @@ def _load_best_practice_rules() -> list[Rule]:
             id="AISEC-015",
             name="Missing Guardrails Configuration",
             severity="medium",
-            description="Detects AI pipelines without guardrails",
+            description="LLM web apps that import no known guardrails library",
             category="best_practices",
         ),
         Rule(
@@ -193,7 +219,7 @@ def _load_best_practice_rules() -> list[Rule]:
             id="AISEC-020",
             name="Insecure RAG Pipeline",
             severity="high",
-            description="Identifies vulnerabilities in Retrieval-Augmented Generation pipelines",
+            description="Oversized or unfiltered retrieval in RAG code",
             category="best_practices",
         ),
         Rule(
@@ -205,9 +231,9 @@ def _load_best_practice_rules() -> list[Rule]:
         ),
         Rule(
             id="AISEC-022",
-            name="Insecure Model Serving",
+            name="Insecure Model Loading",
             severity="high",
-            description="Identifies unsafe model serving configurations",
+            description="Unsafe torch.load, pickle and trust_remote_code calls",
             category="best_practices",
         ),
         Rule(
@@ -221,28 +247,28 @@ def _load_best_practice_rules() -> list[Rule]:
             id="AISEC-024",
             name="Insecure Fine-tuning Config",
             severity="high",
-            description="Identifies potentially vulnerable fine-tuning configurations",
+            description="Fine-tuning configured with external data or merged weights",
             category="best_practices",
         ),
         Rule(
             id="AISEC-025",
             name="Missing Audit Logging",
             severity="medium",
-            description="Detects absence of comprehensive audit logging for AI interactions",
+            description="LLM web apps without logging, or with it switched off",
             category="best_practices",
         ),
         Rule(
             id="AISEC-026",
             name="Cross-Tenant Data Leak",
             severity="critical",
-            description="Identifies potential data leaks between different tenant environments",
+            description="Tenant isolation switched off in configuration",
             category="best_practices",
         ),
         Rule(
             id="AISEC-027",
             name="Insecure Webhook Integration",
             severity="high",
-            description="Detects unsafe webhook configuration and integration patterns",
+            description="Webhooks over plain HTTP or with verification disabled",
             category="best_practices",
         ),
     ]

@@ -1,53 +1,53 @@
 name: 'AISentinel Security Scan'
-description: 'Scan AI systems for security vulnerabilities'
+description: 'Scan LLM application code for security problems'
 author: 'AISentinel Team'
 
 inputs:
   target:
     description: 'Directory or file to scan'
-    required: true
+    required: false
     default: '.'
   fail-on:
-    description: 'Severity threshold to fail the build'
+    description: 'Lowest severity that fails the build: critical, high, medium or low'
     required: false
     default: 'high'
-    options:
-      - critical
-      - high
-      - medium
-      - low
   output:
-    description: 'Output format'
+    description: 'Report format: terminal, json or sarif. sarif is also uploaded to code scanning, which needs the security-events: write permission'
     required: false
-    default: 'sarif'
-    options:
-      - terminal
-      - json
-      - sarif
+    default: 'terminal'
   config:
-    description: 'Path to aisentinel.yaml config file'
+    description: 'Path to an aisentinel.yaml config file'
     required: false
+    default: ''
 
 runs:
   using: 'composite'
   steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
     - name: Install AISentinel
       shell: bash
-      run: |
-        pip install aisentinel
+      run: pip install "$GITHUB_ACTION_PATH/../../.."
 
     - name: Run AISentinel Scan
       shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        OUTPUT: ${{ inputs.output }}
+        CONFIG: ${{ inputs.config }}
       run: |
-        ARGS="--target ${{ inputs.target }} --fail-on ${{ inputs.fail-on }}"
-        if [ "${{ inputs.config }}" != "" ]; then
-          ARGS="$ARGS --config ${{ inputs.config }}"
+        args=(--target "$TARGET" --fail-on "$FAIL_ON" --output "$OUTPUT")
+        if [ -n "$CONFIG" ]; then args+=(--config "$CONFIG"); fi
+        if [ "$OUTPUT" != terminal ]; then
+          args+=(--output-file "aisentinel-results.$OUTPUT")
         fi
-        aisentinel scan $ARGS --output ${{ inputs.output }} --output-file aisentinel-results.${{ inputs.output }}
-      continue-on-error: true
+        aisentinel scan "${args[@]}"
 
     - name: Upload SARIF results
-      if: inputs.output == 'sarif'
+      if: always() && inputs.output == 'sarif' && hashFiles('aisentinel-results.sarif') != ''
       uses: github/codeql-action/upload-sarif@v3
       with:
         sarif_file: aisentinel-results.sarif

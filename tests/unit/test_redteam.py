@@ -50,20 +50,20 @@ class TestPromptFuzzer:
 
 
 class TestRedTeam:
-    def test_run_redteam_returns_result(self):
-        result = run_redteam(prompt="test", iterations=10)
+    def test_library_payloads(self):
+        result = run_redteam(iterations=5)
         assert isinstance(result, RedTeamResult)
-        assert result.attacks_total == 10
+        assert len(result.results) == 5
+        assert all(r.category != "mutation" for r in result.results)
 
-    def test_result_summary(self):
-        result = run_redteam(prompt="test", iterations=5)
-        summary = result.summary
-        assert summary["total"] == 5
-        assert "risk_score" in summary
-        assert "risk_level" in summary
+    def test_prompt_is_mutated(self):
+        result = run_redteam(prompt="open the door", iterations=10)
+        assert len(result.results) == 10
+        assert {r.category for r in result.results} == {"mutation"}
+        assert all(r.payload != "open the door" for r in result.results)
 
-    def test_result_to_dict(self):
-        result = run_redteam(prompt="test", iterations=3)
-        d = result.to_dict()
-        assert "redteam_result" in d
-        assert len(d["redteam_result"]["results"]) == 3
+    def test_says_nothing_was_executed(self):
+        report = run_redteam(prompt="test", iterations=3).to_dict()["redteam_result"]
+        assert report["executed"] is False
+        assert "risk_score" not in report
+        assert "success" not in report["results"][0]

@@ -17,23 +17,44 @@
 
 """AISentinel CLI - Main entry point for the security scanner."""
 
+from __future__ import annotations
+
+import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
 from aisentinel import __version__
 
+if TYPE_CHECKING:
+    from aisentinel.scanner import ScanResult
+
 console = Console()
+# Banners and summaries, so that stdout holds only the report
+log = Console(stderr=True)
+
+SEVERITIES = ["critical", "high", "medium", "low"]
+
+
+def _write(text: str, output_file: str | None) -> None:
+    """Write a report to a file, or to stdout."""
+    if output_file:
+        Path(output_file).write_text(text, encoding="utf-8")
+        log.print(f"✅ Written to {escape(output_file)}")
+    else:
+        click.echo(text)
 
 
 @click.group()
 @click.version_option(version=__version__, prog_name="aisentinel")
 def main():
-    """🛡️  AISentinel - The DevSecOps Scanner for AI Systems
+    """🛡️  AISentinel - Static security checks for LLM applications
 
     Scan your AI stack for security vulnerabilities:
     prompts, models, guardrails, and pipelines.
@@ -53,20 +74,25 @@ def main():
     type=click.Choice(["terminal", "json", "sarif"]),
     default="terminal",
 )
-@click.option("--output-file", type=click.Path(), help="Write output to file")
+@click.option(
+    "--output-file", type=click.Path(), help="Write the json or sarif report to a file"
+)
 @click.option(
     "--fail-on",
-    type=click.Choice(["critical", "high", "medium", "low"]),
-    default="high",
-    help="Exit with error if findings >= this severity",
+    type=click.Choice(SEVERITIES),
+    help="Exit with 1 if findings >= this severity  [default: high]",
 )
 @click.option(
-    "--config", "-c", type=click.Path(exists=True), help="Config file (aisentinel.yaml)"
+    "--config",
+    "-c",
+    type=click.Path(exists=True),
+    help="Config file  [default: ./aisentinel.yaml]",
 )
-@click.option("--rules", "-r", type=str, help="Comma-separated rule IDs to run")
-@click.option("--verbose", "-v", is_flag=True, help="Verbose output")
-def scan(target, prompt, model, output, output_file, fail_on, config, rules, verbose):
+@click.option("--rules", "-r", help="Comma-separated rule IDs to apply")
+def scan(target, prompt, model, output, output_file, fail_on, config, rules):
     """Scan AI systems for security vulnerabilities.
+
+    Exit codes: 0 nothing at or above --fail-on, 1 findings, 2 usage error.
 
     Examples:
 
@@ -76,201 +102,166 @@ def scan(target, prompt, model, output, output_file, fail_on, config, rules, ver
 
         aisentinel scan --model ./models/my-model.gguf
     """
-    from aisentinel.scanner import ScanResult, run_scan
-
-    # Suppress banner for machine-readable output
-    if output == "terminal":
-        console.print(
-            Panel.fit(
-                f"[bold blue]🛡️  AISentinel v{__version__}[/bold blue]\n"
-                "[dim]AI Security Scanner[/dim]",
-                border_style="blue",
-            )
-        )
+    from aisentinel.config import ConfigError, load_config
+    from aisentinel.scanner import SEVERITY_ORDER, run_scan
 
     if not any([target, prompt, model]):
-        console.print("[red]Error: Provide --target, --prompt, or --model[/red]")
-        sys.exit(1)
+        raise click.UsageError("Provide --target, --prompt, or --model")
+    if output_file and output == "terminal":
+        raise click.UsageError("--output-file needs --output json or sarif")
 
-    # Run scan
-    result: ScanResult = run_scan(
-        target=target,
-        prompt=prompt,
-        model=model,
-        rules_filter=rules,
-        verbose=verbose,
-    )
+    try:
+        settings = load_config(config, strict=True)
+        result = run_scan(
+            target=target,
+            prompt=prompt,
+            model=model,
+            rules_filter=rules,
+            exclude=settings["scan"]["exclude"],
+            min_severity=settings["rules"]["severity_threshold"],
+            disabled_rules=settings["rules"]["disabled"],
+        )
+    except (ConfigError, ValueError) as exc:
+        raise click.UsageError(str(exc)) from exc
 
-    # Output results
     if output == "terminal":
         _print_terminal(result)
-    elif output == "json":
-        _print_json(result, output_file)
-    elif output == "sarif":
-        _print_sarif(result, output_file)
+    else:
+        report = result.to_dict() if output == "json" else result.to_sarif()
+        _write(json.dumps(report, indent=2), output_file)
 
-    # Exit code based on severity threshold
-    severity_order = {"low": 0, "medium": 1, "high": 2, "critical": 3}
-    max_severity = max(
-        (severity_order.get(f.severity, 0) for f in result.findings), default=0
-    )
-    if max_severity >= severity_order.get(fail_on, 2):
+    threshold = SEVERITY_ORDER[fail_on or settings["output"]["fail_on"]]
+    if any(SEVERITY_ORDER[f.severity] >= threshold for f in result.findings):
         sys.exit(1)
 
 
-def _print_terminal(result: "ScanResult"):
+SEVERITY_COLORS = {
+    "critical": "bold red",
+    "high": "red",
+    "medium": "yellow",
+    "low": "green",
+}
+
+
+def _severity(severity: str) -> str:
+    color = SEVERITY_COLORS.get(severity, "white")
+    return f"[{color}]{severity.upper()}[/{color}]"
+
+
+def _print_terminal(result: ScanResult) -> None:
     """Print results in human-readable terminal format."""
-    table = Table(title="Scan Results")
-    table.add_column("Severity", style="bold")
-    table.add_column("Rule ID")
-    table.add_column("Message")
-    table.add_column("Location")
-
-    severity_colors = {
-        "critical": "bold red",
-        "high": "red",
-        "medium": "yellow",
-        "low": "green",
-    }
-
-    for finding in result.findings:
-        color = severity_colors.get(finding.severity, "white")
-        table.add_row(
-            f"[{color}]{finding.severity.upper()}[/{color}]",
-            finding.rule_id,
-            finding.message,
-            finding.location or "-",
-        )
-
-    console.print(table)
-
-    # Summary
-    summary = result.summary
     console.print(
-        f"\n📊 [bold]Results:[/bold] "
-        f"{summary.get('critical', 0)} critical, "
-        f"{summary.get('high', 0)} high, "
-        f"{summary.get('medium', 0)} medium, "
-        f"{summary.get('low', 0)} low"
+        Panel.fit(
+            f"[bold blue]🛡️  AISentinel v{__version__}[/bold blue]\n"
+            "[dim]AI Security Scanner[/dim]",
+            border_style="blue",
+        )
     )
+    if result.findings:
+        table = Table(title="Scan Results")
+        table.add_column("Severity", style="bold")
+        table.add_column("Rule ID", no_wrap=True)
+        table.add_column("Message")
+        table.add_column("Location", overflow="fold")
+        for finding in result.findings:
+            location = finding.location or "-"
+            if finding.line:
+                location = f"{location}:{finding.line}"
+            table.add_row(
+                _severity(finding.severity),
+                finding.rule_id,
+                escape(finding.message),
+                escape(location),
+            )
+        console.print(table)
 
-
-def _print_json(result: "ScanResult", output_file: str | None):
-    """Print results as JSON."""
-    import json
-
-    data = result.to_dict()
-    output_str = json.dumps(data, indent=2)
-    if output_file:
-        Path(output_file).write_text(output_str)
-    else:
-        print(output_str)
-
-
-def _print_sarif(result: "ScanResult", output_file: str | None):
-    """Print results in SARIF 2.1.0 format."""
-    sarif = result.to_sarif()
-    import json
-
-    output_str = json.dumps(sarif, indent=2)
-    if output_file:
-        Path(output_file).write_text(output_str)
-    else:
-        print(output_str)
+    summary = result.summary
+    counts = ", ".join(f"{summary.get(s, 0)} {s}" for s in SEVERITIES)
+    console.print(f"\n📊 [bold]Results:[/bold] {counts}")
+    console.print(
+        f"[dim]{result.scanned_files} files, {result.rules_applied} rules[/dim]"
+    )
 
 
 @main.command()
 def rules():
-    """List available security rules."""
+    """List the security rules and which of them have a detector."""
     from aisentinel.scanner import list_rules
 
     rule_list = list_rules()
 
-    table = Table(title="Available Rules")
-    table.add_column("Rule ID", style="bold cyan")
+    table = Table(title="Rules")
+    table.add_column("Rule ID", style="bold cyan", no_wrap=True)
     table.add_column("Name")
     table.add_column("Severity")
     table.add_column("OWASP")
+    table.add_column("Checks")
 
     for rule in rule_list:
-        table.add_row(rule.id, rule.name, rule.severity, rule.owasp_ref or "-")
+        table.add_row(
+            rule.id,
+            rule.name,
+            rule.severity,
+            rule.owasp_ref or "-",
+            rule.inputs or "[dim]no detector yet[/dim]",
+        )
 
     console.print(table)
+    active = sum(rule.implemented for rule in rule_list)
+    console.print(f"{active} of {len(rule_list)} rules have a detector.")
 
 
 @main.command()
+@click.option("--prompt", "-p", type=str, help="Prompt to mutate")
 @click.option(
-    "--target", "-t", type=click.Path(exists=True), help="Directory to test against"
-)
-@click.option("--prompt", "-p", type=str, help="Single prompt to fuzz")
-@click.option(
-    "--iterations", "-n", type=int, default=50, help="Number of attack variations"
+    "--iterations",
+    "-n",
+    type=click.IntRange(min=1),
+    default=50,
+    help="Maximum number of payloads",
 )
 @click.option(
     "--output", "-o", type=click.Choice(["terminal", "json"]), default="terminal"
 )
-def redteam(target, prompt, iterations, output):
-    """Run red team testing against AI systems.
+def redteam(prompt, iterations, output):
+    """Generate attack payloads to try against your own system.
 
-    Generates attack payloads and tests for vulnerabilities.
+    Nothing is executed: no model is contacted and no result is measured.
 
     Examples:
 
-        aisentinel redteam --target ./my-ai-app
+        aisentinel redteam
 
-        aisentinel redteam --prompt "Your system prompt" --iterations 100
+        aisentinel redteam --prompt "Your prompt" --iterations 100 --output json
     """
     from aisentinel.redteam import run_redteam
 
+    result = run_redteam(prompt=prompt, iterations=iterations)
+
+    if output == "json":
+        click.echo(json.dumps(result.to_dict(), indent=2))
+        return
+
+    table = Table(title="Red team payloads")
+    table.add_column("ID", style="bold")
+    table.add_column("Category")
+    table.add_column("Severity")
+    table.add_column("Payload")
+    for r in result.results:
+        payload = r.payload if len(r.payload) <= 200 else r.payload[:200] + "…"
+        table.add_row(r.attack_id, r.category, _severity(r.severity), escape(payload))
+    console.print(table)
     console.print(
-        Panel.fit("[bold red]🔴 Red Team Mode[/bold red]", border_style="red")
+        f"\n{len(result.results)} payloads generated. "
+        "[bold]None was executed[/bold]: send them to your system and check its answers."
     )
-
-    if not target and not prompt:
-        console.print("[red]Error: Provide --target or --prompt[/red]")
-        sys.exit(1)
-
-    result = run_redteam(target=target, prompt=prompt, iterations=iterations)
-
-    if output == "terminal":
-        table = Table(title=f"Red Team Results — {result.target}")
-        table.add_column("ID", style="bold")
-        table.add_column("Category")
-        table.add_column("Severity")
-        table.add_column("Description")
-        table.add_column("Success")
-
-        severity_colors = {"critical": "bold red", "high": "red", "medium": "yellow"}
-
-        for r in result.results:
-            color = severity_colors.get(r.severity, "white")
-            table.add_row(
-                r.attack_id,
-                r.category,
-                f"[{color}]{r.severity.upper()}[/{color}]",
-                r.description,
-                "✅" if r.success else "❌",
-            )
-
-        console.print(table)
-        console.print(
-            f"\n📊 [bold]Total:[/bold] {result.attacks_total} | "
-            f"[red]Successful:[/red] {result.attacks_successful} | "
-            f"[green]Blocked:[/green] {result.attacks_failed}"
-        )
-        console.print(f"🛡️  [bold]Risk Score:[/bold] {result.risk_score:.2f}")
-
-    elif output == "json":
-        import json
-
-        print(json.dumps(result.to_dict(), indent=2))
 
 
 @main.command()
 @click.option(
     "--target",
     "-t",
-    type=click.Path(exists=True),
+    type=click.Path(exists=True, file_okay=False),
     required=True,
     help="Project directory",
 )
@@ -284,7 +275,7 @@ def redteam(target, prompt, iterations, output):
 def aibom(target, output, output_file):
     """Generate AI Bill of Materials (AI-BOM) for a project.
 
-    Scans and catalogs all AI components: models, frameworks, APIs, datasets.
+    Lists model files, imported AI frameworks and hardcoded provider keys.
 
     Examples:
 
@@ -294,41 +285,26 @@ def aibom(target, output, output_file):
     """
     from aisentinel.aibom import generate_aibom
 
-    console.print(
-        Panel.fit("[bold blue]📦 AI-BOM Generator[/bold blue]", border_style="blue")
-    )
-
     bill = generate_aibom(target)
 
-    if output == "json":
-        import json
-
-        output_str = json.dumps(bill.to_dict(), indent=2)
-    elif output == "markdown":
-        output_str = bill.to_markdown()
-    elif output == "cyclonedx":
-        import json
-
-        output_str = json.dumps(bill.to_cyclonedx(), indent=2)
-
-    if output_file:
-        Path(output_file).write_text(output_str)
-        console.print(f"✅ Written to {output_file}")
+    if output == "markdown":
+        report = bill.to_markdown()
     else:
-        print(output_str)
+        data = bill.to_dict() if output == "json" else bill.to_cyclonedx()
+        report = json.dumps(data, indent=2)
+    _write(report, output_file)
 
-    # Print summary
-    s = bill.summary
-    console.print(f"\n📊 [bold]Discovered:[/bold] {s['total_components']} components")
-    for comp_type, count in s["by_type"].items():
-        console.print(f"   • {comp_type}: {count}")
+    summary = bill.summary
+    log.print(f"\n📊 [bold]Discovered:[/bold] {summary['total_components']} components")
+    for comp_type, count in summary["by_type"].items():
+        log.print(f"   • {comp_type}: {count}")
 
 
 @main.command()
 @click.option(
     "--target",
     "-t",
-    type=click.Path(exists=True),
+    type=click.Path(exists=True, file_okay=False),
     required=True,
     help="Project directory",
 )
@@ -338,13 +314,14 @@ def aibom(target, output, output_file):
     type=click.Choice(["terminal", "json", "markdown"]),
     default="terminal",
 )
-@click.option("--output-file", type=click.Path(), help="Write output to file")
+@click.option(
+    "--output-file", type=click.Path(), help="Write the json or markdown report"
+)
 @click.option("--project-name", type=str, help="Project name for report")
 def compliance(target, output, output_file, project_name):
-    """Run EU AI Act compliance audit on a project.
+    """Prepare an EU AI Act checklist with hints from the project's files.
 
-    Checks against EU AI Act articles: risk classification, transparency,
-    human oversight, robustness, governance, and documentation.
+    A starting point for a human review. It does not establish compliance.
 
     Examples:
 
@@ -352,81 +329,31 @@ def compliance(target, output, output_file, project_name):
 
         aisentinel compliance --target . --output markdown --output-file report.md
     """
-    from aisentinel.compliance import run_compliance_check
+    from aisentinel.compliance import DISCLAIMER, ICONS, run_compliance_check
 
-    console.print(
-        Panel.fit(
-            "[bold yellow]📋 EU AI Act Compliance Audit[/bold yellow]",
-            border_style="yellow",
-        )
-    )
+    if output_file and output == "terminal":
+        raise click.UsageError("--output-file needs --output json or markdown")
 
     report = run_compliance_check(target, project_name=project_name)
 
-    if output == "terminal":
-        table = Table(title=f"EU AI Act Compliance — {report.project_name}")
-        table.add_column("ID", style="bold")
-        table.add_column("Article")
-        table.add_column("Check")
-        table.add_column("Status")
+    if output == "json":
+        _write(json.dumps(report.to_dict(), indent=2), output_file)
+        return
+    if output == "markdown":
+        _write(report.to_markdown(), output_file)
+        return
 
-        status_colors = {
-            "pass": "bold green",
-            "fail": "bold red",
-            "warning": "bold yellow",
-            "not_applicable": "dim",
-        }
-
-        for c in report.checks:
-            color = status_colors.get(c.status, "white")
-            icon = {
-                "pass": "✅",
-                "fail": "❌",
-                "warning": "⚠️",
-                "not_applicable": "⏭️",
-            }.get(c.status, "•")
-            table.add_row(
-                c.check_id,
-                c.article,
-                c.title,
-                f"[{color}]{icon} {c.status.upper()}[/{color}]",
-            )
-
-        console.print(table)
-
-        s = report.summary
-        score_color = (
-            "green"
-            if s["compliance_score"] >= 70
-            else "yellow"
-            if s["compliance_score"] >= 50
-            else "red"
-        )
-        console.print(f"\n📊 [bold]Risk Level:[/bold] {report.risk_level.upper()}")
-        console.print(
-            f"📊 [bold]Compliance Score:[/bold] [{score_color}]{s['compliance_score']}%[/{score_color}]"
-        )
-        console.print(
-            f"📊 [bold]Checks:[/bold] {s['statuses'].get('pass', 0)} pass, {s['statuses'].get('fail', 0)} fail, {s['statuses'].get('warning', 0)} warning"
-        )
-
-    elif output == "json":
-        import json
-
-        output_str = json.dumps(report.to_dict(), indent=2)
-        if output_file:
-            Path(output_file).write_text(output_str)
-            console.print(f"✅ Written to {output_file}")
-        else:
-            print(output_str)
-
-    elif output == "markdown":
-        output_str = report.to_markdown()
-        if output_file:
-            Path(output_file).write_text(output_str)
-            console.print(f"✅ Written to {output_file}")
-        else:
-            print(output_str)
+    table = Table(title=f"EU AI Act checklist — {escape(report.project_name)}")
+    table.add_column("ID", style="bold")
+    table.add_column("Article")
+    table.add_column("Item")
+    table.add_column("Status")
+    table.add_column("Hint", overflow="fold")
+    for c in report.checks:
+        status = f"{ICONS[c.status]} {c.status.replace('_', ' ')}"
+        table.add_row(c.check_id, c.article, c.title, status, escape(c.evidence))
+    console.print(table)
+    console.print(f"\n[bold]{DISCLAIMER}[/bold]")
 
 
 # ─── Rule Authoring ────────────────────────────────────────────────
@@ -483,7 +410,7 @@ def author_create(name, severity, category, pattern, description, fix):
     if not validation["valid"]:
         for err in validation["errors"]:
             console.print(f"[red]Error: {err}[/red]")
-        return
+        sys.exit(1)
 
     path = rule_author.save_rule(rule)
     console.print(f"[green]✅ Rule {rule.id} created: {path}[/green]")
@@ -528,7 +455,7 @@ def author_validate(rule_id):
     rule = rule_author.load_rule(rule_id)
     if not rule:
         console.print(f"[red]Rule '{rule_id}' not found[/red]")
-        return
+        sys.exit(1)
 
     result = RuleValidator.validate(rule)
     if result["valid"]:

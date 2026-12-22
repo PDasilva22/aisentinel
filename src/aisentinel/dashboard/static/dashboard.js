@@ -2,69 +2,67 @@
 
 const API_BASE = '';
 
+// Targets, prompts and findings are untrusted text: always escape them.
+function esc(value) {
+    const div = document.createElement('div');
+    div.textContent = value ?? '';
+    return div.innerHTML;
+}
+
 async function runScan() {
     const scanType = document.getElementById('scan-type').value;
     const target = document.getElementById('scan-target').value.trim();
     const resultDiv = document.getElementById('scan-result');
-
-    if (!target) {
-        resultDiv.innerHTML = '<div class="error">Please enter a target</div>';
-        resultDiv.style.display = 'block';
-        return;
-    }
-
-    resultDiv.innerHTML = '<div class="loading">⏳ Scanning...</div>';
     resultDiv.style.display = 'block';
 
-    try {
-        const isPrompt = scanType === 'redteam' || (!target.startsWith('/') && !target.startsWith('.'));
-        const body = isPrompt
-            ? { prompt: target, scan_type: scanType }
-            : { target: target, scan_type: scanType };
+    if (!target && scanType !== 'redteam') {
+        resultDiv.innerHTML = '<div class="error">Please enter a target</div>';
+        return;
+    }
+    resultDiv.innerHTML = '<div class="loading">⏳ Working...</div>';
 
+    const isPath = scanType === 'compliance'
+        || (scanType === 'scan' && /^[\/.~]/.test(target));
+    const body = { scan_type: scanType, [isPath ? 'target' : 'prompt']: target || null };
+
+    try {
         const response = await fetch(`${API_BASE}/api/scan`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
         });
-
         const data = await response.json();
-        displayResult(data, scanType);
+        if (!response.ok) {
+            throw new Error(typeof data.detail === 'string' ? data.detail : response.statusText);
+        }
+        displayResult(data);
         loadHistory();
         loadStats();
     } catch (err) {
-        resultDiv.innerHTML = `<div class="error">❌ Error: ${err.message}</div>`;
+        resultDiv.innerHTML = `<div class="error">❌ ${esc(err.message)}</div>`;
     }
 }
 
-function displayResult(data, scanType) {
-    const resultDiv = document.getElementById('scan-result');
-    const riskColor = data.risk_score >= 0.7 ? '#ea4335' : data.risk_score >= 0.4 ? '#fbbc04' : '#34a853';
+function displayResult(data) {
+    const rows = {
+        scan: () => data.results.scan_result.findings.map(f =>
+            [f.severity, f.rule_id, f.message, f.location ? `${f.location}:${f.line ?? ''}` : '']),
+        redteam: () => data.results.redteam_result.results.map(r =>
+            [r.severity, r.attack_id, r.payload.slice(0, 200)]),
+        compliance: () => data.results.compliance_report.checks.map(c =>
+            [c.status.replace('_', ' '), c.article, c.title, c.evidence]),
+    }[data.scan_type]();
+    const note = {
+        scan: `${data.critical} critical, ${data.high} high, ${data.medium} medium, ${data.low} low`,
+        redteam: 'Payloads to try yourself. None was executed.',
+        compliance: data.results.compliance_report?.disclaimer,
+    }[data.scan_type];
 
-    let html = `
-        <div class="result-header">
-            <h3>Scan Results</h3>
-            <span class="badge" style="background:${riskColor}">${(data.risk_score * 100).toFixed(0)}% risk</span>
-        </div>
-        <div class="result-meta">
-            <span>Target: <code>${data.target}</code></span>
-            <span>Type: ${data.scan_type}</span>
-            <span>Time: ${data.timestamp}</span>
-        </div>
-        <div class="severity-grid">
-            <div class="sev critical">🔴 ${data.critical} Critical</div>
-            <div class="sev high">🟠 ${data.high} High</div>
-            <div class="sev medium">🟡 ${data.medium} Medium</div>
-            <div class="sev low">🟢 ${data.low} Low</div>
-        </div>
+    document.getElementById('scan-result').innerHTML = `
+        <div class="result-header"><h3>${esc(data.target)}</h3></div>
+        <div class="result-meta"><span>${esc(note)}</span></div>
+        <table>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>
     `;
-
-    if (scanType === 'compliance' && data.results?.compliance_report) {
-        const report = data.results.compliance_report;
-        html += `<div class="compliance-score">Compliance Score: ${report.compliance_score}%</div>`;
-    }
-
-    resultDiv.innerHTML = html;
 }
 
 async function loadStats() {
@@ -92,14 +90,12 @@ async function loadHistory() {
         }
 
         historyDiv.innerHTML = scans.map(s => {
-            const riskColor = s.risk_score >= 0.7 ? '#ea4335' : s.risk_score >= 0.4 ? '#fbbc04' : '#34a853';
             const typeIcon = { scan: '🔍', redteam: '🔴', compliance: '📋' }[s.scan_type] || '🔍';
             return `
                 <div class="history-item">
                     <span class="type-icon">${typeIcon}</span>
-                    <span class="target">${s.target}</span>
-                    <span class="findings">${s.findings_count} findings</span>
-                    <span class="risk" style="color:${riskColor}">${(s.risk_score * 100).toFixed(0)}%</span>
+                    <span class="target">${esc(s.target)}</span>
+                    <span class="findings">${s.scan_type === 'scan' ? `${s.findings_count} findings` : esc(s.scan_type)}</span>
                     <span class="time">${new Date(s.timestamp).toLocaleString()}</span>
                 </div>
             `;

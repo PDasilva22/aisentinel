@@ -3,7 +3,12 @@
 import pytest
 
 from aisentinel.rules import load_all_rules
-from aisentinel.scanner.guardrails_validator import validate_guardrails
+from aisentinel.scanner.guardrails_validator import (
+    detect_frameworks,
+    validate_guardrails,
+)
+
+WEB_APP = "import openai\nfrom fastapi import FastAPI\napp = FastAPI()\n"
 
 
 @pytest.fixture
@@ -14,24 +19,30 @@ def all_rules():
 class TestGuardrailsValidator:
     """Tests for guardrails validation."""
 
-    def test_no_guardrails_detected(self, tmp_path, all_rules):
-        # Create empty project
+    def test_llm_web_app_without_guardrails(self, tmp_path, all_rules):
+        (tmp_path / "app.py").write_text(WEB_APP)
         result = validate_guardrails(tmp_path, all_rules)
-        assert len(result) > 0
-        assert any(f.rule_id == "AISEC-015" for f in result)
+        assert [(f.rule_id, f.location, f.line) for f in result] == [
+            ("AISEC-015", "app.py", 3)
+        ]
 
-    def test_detects_guardrails_ai(self, tmp_path, all_rules):
-        # Create a Python file with Guardrails AI import
-        python_file = tmp_path / "app.py"
-        python_file.write_text("from guardrails import Guard\nguard = Guard()")
-        result = validate_guardrails(tmp_path, all_rules)
-        # Should detect the framework but may still report low coverage
-        assert any(f.rule_id == "AISEC-015" for f in result)
+    def test_project_without_llm_is_not_reported(self, tmp_path, all_rules):
+        assert validate_guardrails(tmp_path, all_rules) == []
+        (tmp_path / "app.py").write_text("from flask import Flask\napp = Flask('x')")
+        assert validate_guardrails(tmp_path, all_rules) == []
+
+    def test_guardrails_in_another_file_count(self, tmp_path, all_rules):
+        (tmp_path / "app.py").write_text(WEB_APP)
+        (tmp_path / "guard.py").write_text("from guardrails import Guard")
+        assert validate_guardrails(tmp_path, all_rules) == []
+
+    def test_word_containing_a_framework_name(self):
+        assert detect_frameworks("TRAILING = 1\nimport guardrails_like") == []
 
     def test_skipped_when_rule_disabled(self, tmp_path):
-        # Create a project with no guardrails
+        (tmp_path / "app.py").write_text(WEB_APP)
         rules = load_all_rules()
         # Remove AISEC-015 from rules
         rules = [r for r in rules if r.id != "AISEC-015"]
         result = validate_guardrails(tmp_path, rules)
-        assert len(result) == 0
+        assert result == []

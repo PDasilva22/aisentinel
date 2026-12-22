@@ -19,9 +19,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from aisentinel import __version__
+
+SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+_SARIF_LEVELS = {"critical": "error", "high": "error", "medium": "warning"}
+# GitHub reads this score to show critical/high/medium/low
+_SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.0", "low": "2.0"}
 
 
 @dataclass
@@ -33,6 +41,7 @@ class Finding:
     severity: str  # critical, high, medium, low
     message: str
     location: str | None = None
+    line: int | None = None
     owasp_ref: str | None = None
     remediation: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -48,6 +57,8 @@ class Rule:
     description: str
     owasp_ref: str | None = None
     category: str = "general"
+    implemented: bool = True
+    inputs: str = ""  # which scan options the detector looks at
 
 
 @dataclass
@@ -78,6 +89,7 @@ class ScanResult:
                         "severity": f.severity,
                         "message": f.message,
                         "location": f.location,
+                        "line": f.line,
                         "owasp_ref": f.owasp_ref,
                         "remediation": f.remediation,
                     }
@@ -92,40 +104,43 @@ class ScanResult:
 
     def to_sarif(self) -> dict[str, Any]:
         """Export results in SARIF 2.1.0 format."""
-        rules = {}
+        rules: dict[str, dict[str, Any]] = {}
         results = []
 
         for f in self.findings:
-            if f.rule_id not in rules:
-                rules[f.rule_id] = {
+            level = _SARIF_LEVELS.get(f.severity, "note")
+            rule = rules.setdefault(
+                f.rule_id,
+                {
                     "id": f.rule_id,
                     "name": f.name,
-                    "shortDescription": {"text": f.message},
-                    "defaultConfiguration": {
-                        "level": "error"
-                        if f.severity in ("critical", "high")
-                        else "warning"
+                    "shortDescription": {"text": f.name},
+                    "defaultConfiguration": {"level": level},
+                    "properties": {
+                        "tags": ["security"],
+                        "security-severity": _SECURITY_SEVERITY[f.severity],
                     },
-                }
-
-            results.append(
-                {
-                    "ruleId": f.rule_id,
-                    "message": {"text": f.message},
-                    "locations": [
-                        {
-                            "physicalLocation": {
-                                "artifactLocation": {"uri": f.location or "unknown"},
-                            }
-                        }
-                    ]
-                    if f.location
-                    else [],
-                    "level": "error"
-                    if f.severity in ("critical", "high")
-                    else "warning",
-                }
+                },
             )
+            # One rule can report several severities: keep the highest.
+            rule["properties"]["security-severity"] = max(
+                rule["properties"]["security-severity"],
+                _SECURITY_SEVERITY[f.severity],
+                key=float,
+            )
+
+            result: dict[str, Any] = {
+                "ruleId": f.rule_id,
+                "message": {"text": f.message},
+                "level": level,
+                "locations": [],
+            }
+            if f.location:
+                location: dict[str, Any] = {"artifactLocation": {"uri": f.location}}
+                if f.line:
+                    location["region"] = {"startLine": f.line}
+                result["locations"].append({"physicalLocation": location})
+            results.append(result)
 
         return {
             "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
@@ -135,7 +150,8 @@ class ScanResult:
                     "tool": {
                         "driver": {
                             "name": "AISentinel",
-                            "version": "0.1.0",
+                            "version": __version__,
+                            "informationUri": "https://github.com/PDasilva22/aisentinel",
                             "rules": list(rules.values()),
                         }
                     },
@@ -143,6 +159,23 @@ class ScanResult:
                 }
             ],
         }
+
+
+def select_rules(rules_filter: str | None = None) -> list[Rule]:
+    """Rules to apply: those with a detector, narrowed by a comma-separated list.
+
+    Raises:
+        ValueError: if the list names a rule that cannot report anything, since
+            the scan would look clean without having checked it.
+    """
+    active = {r.id: r for r in list_rules() if r.implemented}
+    if not rules_filter:
+        return list(active.values())
+    wanted = [rule_id.strip().upper() for rule_id in rules_filter.split(",")]
+    unknown = [rule_id for rule_id in wanted if rule_id not in active]
+    if unknown:
+        raise ValueError(f"No detector for: {', '.join(unknown)}")
+    return [active[rule_id] for rule_id in wanted]
 
 
 def list_rules() -> list[Rule]:
@@ -157,7 +190,9 @@ def run_scan(
     prompt: str | None = None,
     model: str | None = None,
     rules_filter: str | None = None,
-    verbose: bool = False,
+    exclude: Iterable[str] = (),
+    min_severity: str = "low",
+    disabled_rules: Iterable[str] = (),
 ) -> ScanResult:
     """Run a security scan on the specified target.
 
@@ -166,47 +201,68 @@ def run_scan(
         prompt: Single prompt string to scan
         model: Model file path to scan
         rules_filter: Comma-separated rule IDs to apply
-        verbose: Enable verbose output
+        exclude: Glob patterns, relative to `target`, to leave out
+        min_severity: Drop findings below this severity
+        disabled_rules: Rule IDs to leave out
 
     Returns:
         ScanResult with all findings
     """
     import time
 
-    start = time.time()
+    from aisentinel.rules.author import load_custom_rules, match_custom_rules
+    from aisentinel.scanner._files import iter_files, read_text
+    from aisentinel.scanner.file_scanner import SCAN_EXTENSIONS, scan_directory
+    from aisentinel.scanner.guardrails_validator import validate_guardrails
+    from aisentinel.scanner.model_scanner import MODEL_SUFFIXES, scan_model
+    from aisentinel.scanner.pipeline_scanner import scan_pipeline
+    from aisentinel.scanner.prompt_scanner import scan_prompt
+
+    start = time.perf_counter()
+    exclude = tuple(exclude)
+    disabled = set(disabled_rules)
+    rules = [r for r in select_rules(rules_filter) if r.id not in disabled]
+    # A --rules filter names built-in rules only.
+    custom = [] if rules_filter else load_custom_rules()
+    custom = [r for r in custom if r.id not in disabled]
 
     result = ScanResult(target=target or prompt or model)
+    result.rules_applied = len(rules) + len(custom)
 
-    # Load rules
-    from aisentinel.rules import load_all_rules
-
-    all_rules = load_all_rules()
-
-    if rules_filter:
-        filter_ids = set(rules_filter.split(","))
-        all_rules = [r for r in all_rules if r.id in filter_ids]
-
-    result.rules_applied = len(all_rules)
-
-    # Scan prompts
     if prompt:
-        from aisentinel.scanner.prompt_scanner import scan_prompt
+        result.findings.extend(scan_prompt(prompt, rules))
+        result.findings.extend(match_custom_rules(custom, prompt))
 
-        result.findings.extend(scan_prompt(prompt, all_rules))
-
-    # Scan files/target directory
     if target:
-        from aisentinel.scanner.file_scanner import scan_directory
+        root = Path(target)
+        files = scan_directory(root, rules, exclude)
+        result.findings.extend(files.findings)
+        result.scanned_files = files.scanned_files
+        result.findings.extend(scan_pipeline(root, rules, exclude))
+        result.findings.extend(validate_guardrails(root, rules, exclude))
+        if custom:
+            for path, relative_path in iter_files(root, SCAN_EXTENSIONS, exclude):
+                content = read_text(path)
+                if content is not None:
+                    result.findings.extend(
+                        match_custom_rules(custom, content, relative_path)
+                    )
+        if root.is_dir() or root.suffix.lower() in MODEL_SUFFIXES:
+            for path, relative_path in iter_files(root, MODEL_SUFFIXES, exclude):
+                result.findings.extend(scan_model(path, rules, relative_path))
+                result.scanned_files += 1
 
-        scan_result = scan_directory(Path(target), all_rules)
-        result.findings.extend(scan_result.findings)
-        result.scanned_files = scan_result.scanned_files
-
-    # Scan models
     if model:
-        from aisentinel.scanner.model_scanner import scan_model
+        result.findings.extend(scan_model(Path(model), rules))
+        result.scanned_files += 1
 
-        result.findings.extend(scan_model(Path(model), all_rules))
-
-    result.scan_time_ms = (time.time() - start) * 1000
+    result.findings = sorted(
+        (
+            f
+            for f in result.findings
+            if SEVERITY_ORDER[f.severity] >= SEVERITY_ORDER[min_severity]
+        ),
+        key=lambda f: (-SEVERITY_ORDER[f.severity], f.location or "", f.line or 0),
+    )
+    result.scan_time_ms = (time.perf_counter() - start) * 1000
     return result

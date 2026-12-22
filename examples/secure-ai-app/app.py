@@ -1,4 +1,5 @@
 import html
+import logging
 import os
 import re
 
@@ -12,6 +13,8 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI()
 
@@ -60,6 +63,8 @@ async def chat_endpoint(request: Request):
             max_tokens=100,  # Stricter token limit
         )
 
+        logger.info("Chat request answered")
+
         # HTML escape the response to prevent XSS
         safe_response = html.escape(response.choices[0].message.content)
 
@@ -69,7 +74,7 @@ async def chat_endpoint(request: Request):
         # Generic error message to prevent info disclosure
         raise HTTPException(
             status_code=500, detail="An error occurred processing your request"
-        )
+        ) from None
 
 
 if __name__ == "__main__":

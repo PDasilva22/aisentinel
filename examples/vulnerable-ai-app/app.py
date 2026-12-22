@@ -37,7 +37,7 @@ async def chat_endpoint(request: Request):
 
     except Exception as e:
         # VULNERABILITY: Potential information disclosure in error handling
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 if __name__ == "__main__":

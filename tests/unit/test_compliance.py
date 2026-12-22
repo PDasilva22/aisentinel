@@ -28,8 +28,8 @@ class TestCompliance:
         report = run_compliance_check(str(tmp_path))
         s = report.summary
         assert "total_checks" in s
-        assert "compliance_score" in s
-        assert "risk_level" in s
+        assert sum(s["statuses"].values()) == s["total_checks"]
+        assert "disclaimer" in s
 
     def test_to_dict(self, tmp_path):
         report = run_compliance_check(str(tmp_path))
@@ -46,14 +46,26 @@ class TestCompliance:
         (tmp_path / "app.py").write_text("import logging\nlogging.info('test')")
         report = run_compliance_check(str(tmp_path))
         logging_check = next(c for c in report.checks if c.check_id == "EU-014")
-        assert logging_check.status == "pass"
+        assert logging_check.status == "signal_found"
+        assert logging_check.evidence == "app.py:2: logging.info"
 
     def test_detects_no_logging(self, tmp_path):
         (tmp_path / "app.py").write_text("print('hello')")
         report = run_compliance_check(str(tmp_path))
         logging_check = next(c for c in report.checks if c.check_id == "EU-014")
-        assert logging_check.status == "fail"
+        assert logging_check.status == "no_signal"
 
-    def test_risk_classification(self, tmp_path):
+    def test_empty_project_passes_nothing(self, tmp_path):
         report = run_compliance_check(str(tmp_path))
-        assert report.risk_level in ("high", "limited", "minimal")
+        assert all(c.status != "signal_found" for c in report.checks)
+
+    def test_items_code_cannot_answer_need_a_person(self, tmp_path):
+        report = run_compliance_check(str(tmp_path))
+        manual = {c.check_id for c in report.checks if c.status == "manual_review"}
+        assert manual == {"EU-001", "EU-002", "EU-003", "EU-004", "EU-015"}
+
+    def test_documentation_is_listed(self, tmp_path):
+        (tmp_path / "MODEL_CARD.md").write_text("# Model")
+        report = run_compliance_check(str(tmp_path))
+        item = next(c for c in report.checks if c.check_id == "EU-011")
+        assert item.evidence == "MODEL_CARD.md"

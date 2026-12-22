@@ -21,36 +21,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-GITLAB_CI_TEMPLATE = """
+from ._install import INSTALL_COMMAND
+
+GITLAB_CI_TEMPLATE = f"""
 # AISentinel — GitLab CI Security Scan
-# Add to your .gitlab-ci.yml
+# Add to your .gitlab-ci.yml. The job fails on high or critical findings.
 
 aisentinel-scan:
   stage: test
   image: python:3.11-slim
-  variables:
-    AISENTINEL_CONFIG: "aisentinel.yaml"
-  before_script:
-    - pip install aisentinel
-    - aisentinel rules --list > /dev/null
   script:
-    - aisentinel scan --target . --format sarif --output aisentinel-results.sarif
-    - aisentinel scan --target . --format json --output aisentinel-results.json
-    - |
-      VIOLATIONS=$(cat aisentinel-results.json | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',{}).get('critical',0) + d.get('summary',{}).get('high',0))")
-      if [ "$VIOLATIONS" -gt 0 ]; then
-        echo "AISentinel found $VIOLATIONS critical/high violations"
-        exit 1
-      fi
-    - echo "AISentinel scan passed"
+    - {INSTALL_COMMAND}
+    - aisentinel scan --target . --output json --output-file aisentinel-results.json
   artifacts:
     paths:
-      - aisentinel-results.sarif
       - aisentinel-results.json
-    reports:
-      sast: aisentinel-results.json
     when: always
-  allow_failure: false
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -78,4 +64,4 @@ class GitLabCIIntegration:
 
     @staticmethod
     def get_docs() -> str:
-        return "GitLab CI: Copy .gitlab-ci.yml template. Scans run on MRs and default branch. SARIF output for Security Dashboard."
+        return "GitLab CI: adds an aisentinel-scan job to .gitlab-ci.yml. It runs on merge requests and the default branch and keeps the JSON report."

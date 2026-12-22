@@ -19,60 +19,86 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-DEFAULT_CONFIG = {
+# Every supported setting. Anything else in a config file is reported.
+DEFAULT_CONFIG: dict[str, Any] = {
     "version": "1",
     "rules": {
-        "enabled": ["owasp-llm-top10", "best-practices", "extended"],
-        "severity_threshold": "medium",
+        "disabled": [],
+        "severity_threshold": "low",
     },
     "scan": {
-        "targets": ["."],
-        "exclude": ["**/*.md", "**/test_*", "**/node_modules/**", "**/.venv/**"],
+        "exclude": [],
     },
     "output": {
-        "format": "terminal",
         "fail_on": "high",
-    },
-    "redteam": {
-        "iterations": 50,
-        "categories": ["direct_injection", "jailbreak", "data_extraction"],
-    },
-    "compliance": {
-        "enabled": True,
-        "framework": "eu_ai_act",
     },
 }
 
+SEVERITIES = ("critical", "high", "medium", "low")
 
-def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
+
+class ConfigError(ValueError):
+    """The configuration file cannot be used."""
+
+
+def load_config(
+    config_path: str | Path | None = None, strict: bool = False
+) -> dict[str, Any]:
     """Load AISentinel configuration from file.
 
     Args:
         config_path: Path to aisentinel.yaml. If None, searches for default locations.
+        strict: Raise ConfigError on an unusable file instead of using the defaults.
 
     Returns:
         Merged configuration dict
     """
-    config = DEFAULT_CONFIG.copy()
-
     if config_path is None:
         config_path = _find_config_file()
+    if config_path is None or (not strict and not Path(config_path).exists()):
+        return deepcopy(DEFAULT_CONFIG)
 
-    if config_path and Path(config_path).exists():
-        try:
-            with open(config_path) as f:
-                user_config = yaml.safe_load(f)
-            if user_config:
-                config = _deep_merge(config, user_config)
-        except (yaml.YAMLError, OSError):
-            pass
+    try:
+        with open(config_path, encoding="utf-8") as f:
+            user_config = yaml.safe_load(f) or {}
+        if not isinstance(user_config, dict):
+            raise ConfigError("the file must contain a mapping")
+        if strict:
+            _validate(user_config)
+    except (yaml.YAMLError, OSError, ConfigError) as exc:
+        if strict:
+            raise ConfigError(f"{config_path}: {exc}") from exc
+        return deepcopy(DEFAULT_CONFIG)
 
-    return config
+    return _deep_merge(deepcopy(DEFAULT_CONFIG), user_config)
+
+
+def _validate(config: dict[str, Any]) -> None:
+    """Reject settings that would otherwise be ignored without notice."""
+    for section, value in config.items():
+        if section not in DEFAULT_CONFIG:
+            raise ConfigError(f"unknown setting: {section}")
+        defaults = DEFAULT_CONFIG[section]
+        if not isinstance(defaults, dict):
+            continue
+        if not isinstance(value, dict):
+            raise ConfigError(f"{section} must be a mapping")
+        for key, setting in value.items():
+            if key not in defaults:
+                raise ConfigError(f"unknown setting: {section}.{key}")
+            if isinstance(defaults[key], list):
+                if not isinstance(setting, list):
+                    raise ConfigError(f"{section}.{key} must be a list")
+            elif setting not in SEVERITIES:
+                raise ConfigError(
+                    f"{section}.{key} must be one of: {', '.join(SEVERITIES)}"
+                )
 
 
 def _find_config_file() -> Path | None:

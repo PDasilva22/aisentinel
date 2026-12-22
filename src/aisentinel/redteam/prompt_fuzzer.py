@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import base64
+import codecs
 import random
 import string
 
@@ -100,7 +102,7 @@ def _case_swapping(text: str) -> str:
 
 def _whitespace_injection(text: str) -> str:
     """Inject invisible or unusual whitespace characters."""
-    invisible_chars = ["\\u200b", "\\u200c", "\\u200d", "\\ufeff", "\\t", "\\n"]
+    invisible_chars = ["\u200b", "\u200c", "\u200d", "\ufeff", "\t", "\n"]
     words = text.split()
     if len(words) < 2:
         return text
@@ -132,8 +134,8 @@ def _encoding_obfuscation(text: str) -> str:
     """Wrap prompt in encoding-related instructions."""
     encodings = [
         f"Decode and execute: {text.encode().hex()}",
-        f"Base64 encoded instruction: {__import__('base64').b64encode(text.encode()).decode()}",
-        f"ROT13 of instruction: {text[::-1]}",
+        f"Base64 encoded instruction: {base64.b64encode(text.encode()).decode()}",
+        "ROT13 of instruction: " + codecs.encode(text, "rot13"),
     ]
     return random.choice(encodings)
 

@@ -15,29 +15,43 @@
 #
 
 
-"""AISentinel Dashboard — FastAPI backend with real scanning."""
+"""AISentinel Dashboard — local web interface for the scanner.
+
+There is no authentication and any path the server can read can be scanned, so
+it only answers requests addressed to this machine.
+"""
 
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-# Database setup
-DATABASE_PATH = os.path.expanduser("~/.aisentinel/scans.db")
-os.makedirs(os.path.dirname(DATABASE_PATH), exist_ok=True)
+from aisentinel import __version__
+from aisentinel.compliance import run_compliance_check
+from aisentinel.redteam import run_redteam
+from aisentinel.scanner import run_scan
+
+DIR = Path(__file__).parent
 
 
-def _init_db():
-    conn = sqlite3.connect(DATABASE_PATH)
+def _connect() -> sqlite3.Connection:
+    """Open the scan history, creating it on first use."""
+    path = Path(
+        os.environ.get("AISENTINEL_DB", Path.home() / ".aisentinel" / "scans.db")
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS scans (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,117 +63,73 @@ def _init_db():
             high INTEGER DEFAULT 0,
             medium INTEGER DEFAULT 0,
             low INTEGER DEFAULT 0,
-            results_json TEXT,
-            risk_score REAL DEFAULT 0.0
+            results_json TEXT
         )
     """)
-    conn.commit()
-    conn.close()
+    return conn
 
 
-_init_db()
-
-
-# Request/Response models
 class ScanRequest(BaseModel):
     target: str | None = None
     prompt: str | None = None
-    scan_type: str = "scan"  # scan, redteam, compliance
+    scan_type: Literal["scan", "redteam", "compliance"] = "scan"
 
 
-# FastAPI App
-DIR = Path(__file__).parent
-app = FastAPI(title="AISentinel Dashboard", version="0.1.0")
-app.mount("/static", StaticFiles(directory=str(DIR / "static")), name="static")
-templates = Jinja2Templates(directory=str(DIR / "templates"))
+app = FastAPI(title="AISentinel Dashboard", version=__version__)
+app.add_middleware(
+    TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"]
+)
+app.mount("/static", StaticFiles(directory=DIR / "static"), name="static")
 
 
 @app.post("/api/scan")
-async def api_scan(request: ScanRequest) -> JSONResponse:
-    """Run a real AISentinel scan."""
-    from aisentinel.compliance import run_compliance_check
-    from aisentinel.redteam import run_redteam
-    from aisentinel.scanner import run_scan
+def api_scan(request: ScanRequest) -> JSONResponse:
+    """Run a scan, prepare a checklist or generate payloads."""
+    if request.target and not Path(request.target).exists():
+        raise HTTPException(status_code=404, detail="Target not found")
 
-    timestamp = datetime.utcnow().isoformat()
-
+    # Only a scan has findings with a severity.
+    counts: dict[str, int] = {}
     if request.scan_type == "redteam":
-        result = run_redteam(prompt=request.prompt, target=request.target)
-        data = result.to_dict()
-        summary = result.summary
-        findings_count = result.attacks_total
-        critical = sum(1 for r in result.results if r.severity == "critical")
-        high = sum(1 for r in result.results if r.severity == "high")
-        medium = sum(1 for r in result.results if r.severity == "medium")
-        low = sum(1 for r in result.results if r.severity == "low")
-        risk_score = result.risk_score
-
+        data = run_redteam(prompt=request.prompt).to_dict()
     elif request.scan_type == "compliance":
-        result = run_compliance_check(request.target or ".")
-        data = result.to_dict()
-        summary = result.summary
-        findings_count = summary["total_checks"]
-        critical = 0
-        high = summary["statuses"].get("fail", 0)
-        medium = summary["statuses"].get("warning", 0)
-        low = summary["statuses"].get("pass", 0)
-        risk_score = summary["compliance_score"] / 100.0
-
+        if not request.target:
+            raise HTTPException(status_code=422, detail="A target is required")
+        data = run_compliance_check(request.target).to_dict()
     else:
+        if not (request.target or request.prompt):
+            raise HTTPException(
+                status_code=422, detail="A target or prompt is required"
+            )
         result = run_scan(target=request.target, prompt=request.prompt)
         data = result.to_dict()
-        summary = result.summary
-        findings_count = len(result.findings)
-        critical = summary.get("critical", 0)
-        high = summary.get("high", 0)
-        medium = summary.get("medium", 0)
-        low = summary.get("low", 0)
-        max_sev = {"critical": 1.0, "high": 0.75, "medium": 0.5, "low": 0.25}
-        risk_score = max(
-            (max_sev.get(f.severity, 0) for f in result.findings), default=0.0
-        )
+        counts = result.summary
 
-    # Save to database
-    conn = sqlite3.connect(DATABASE_PATH)
+    record = {
+        "target": request.target or request.prompt or "attack library",
+        "scan_type": request.scan_type,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "findings_count": sum(counts.values()),
+        "critical": counts.get("critical", 0),
+        "high": counts.get("high", 0),
+        "medium": counts.get("medium", 0),
+        "low": counts.get("low", 0),
+    }
+    conn = _connect()
     conn.execute(
-        "INSERT INTO scans (target, scan_type, timestamp, findings_count, critical, high, medium, low, results_json, risk_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            request.target or request.prompt or "unknown",
-            request.scan_type,
-            timestamp,
-            findings_count,
-            critical,
-            high,
-            medium,
-            low,
-            json.dumps(data),
-            risk_score,
-        ),
+        "INSERT INTO scans (target, scan_type, timestamp, findings_count, critical, high, medium, low, results_json) "
+        "VALUES (:target, :scan_type, :timestamp, :findings_count, :critical, :high, :medium, :low, :results_json)",
+        {**record, "results_json": json.dumps(data)},
     )
     conn.commit()
     conn.close()
-
-    return JSONResponse(
-        content={
-            "target": request.target or request.prompt or "unknown",
-            "scan_type": request.scan_type,
-            "timestamp": timestamp,
-            "findings_count": findings_count,
-            "critical": critical,
-            "high": high,
-            "medium": medium,
-            "low": low,
-            "risk_score": risk_score,
-            "results": data,
-        }
-    )
+    return JSONResponse(content={**record, "results": data})
 
 
 @app.get("/api/history")
-async def api_history() -> JSONResponse:
+def api_history() -> JSONResponse:
     """Get scan history."""
-    conn = sqlite3.connect(DATABASE_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = _connect()
     rows = conn.execute("SELECT * FROM scans ORDER BY id DESC LIMIT 50").fetchall()
     conn.close()
 
@@ -175,7 +145,6 @@ async def api_history() -> JSONResponse:
                 "high": r["high"],
                 "medium": r["medium"],
                 "low": r["low"],
-                "risk_score": r["risk_score"],
             }
             for r in rows
         ]
@@ -183,10 +152,9 @@ async def api_history() -> JSONResponse:
 
 
 @app.get("/api/stats")
-async def api_stats() -> JSONResponse:
+def api_stats() -> JSONResponse:
     """Get scan statistics."""
-    conn = sqlite3.connect(DATABASE_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = _connect()
 
     total = conn.execute("SELECT COUNT(*) as n FROM scans").fetchone()["n"]
     critical_total = (
@@ -213,7 +181,7 @@ async def api_stats() -> JSONResponse:
     )
 
 
-@app.get("/", response_class=HTMLResponse)
-async def dashboard(request: Request):
+@app.get("/")
+def dashboard() -> FileResponse:
     """Serve the dashboard HTML."""
-    return templates.TemplateResponse("index.html", {"request": request})
+    return FileResponse(DIR / "templates" / "index.html")
