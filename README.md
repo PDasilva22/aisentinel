@@ -5,7 +5,7 @@
 ### Static security checks for LLM applications
 
 [![CI](https://github.com/PDasilva22/aisentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/PDasilva22/aisentinel/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://github.com/PDasilva22/aisentinel/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
 [Quick start](#quick-start) &middot; [Use cases](#use-cases) &middot; [What it finds](#what-it-finds) &middot; [How well it works](#how-well-it-works) &middot; [CI/CD](#cicd) &middot; [Other commands](#other-commands)
@@ -46,7 +46,7 @@ aisentinel scan --target . --output json --output-file results.json
 aisentinel scan --target . --output sarif --output-file results.sarif
 ```
 
-This is the result for [the vulnerable example](examples/vulnerable-ai-app):
+This is the result for [the vulnerable example](https://github.com/PDasilva22/aisentinel/tree/main/examples/vulnerable-ai-app):
 
 ```
 ┃ Severity ┃ Rule ID   ┃ Message                                                 ┃ Location       ┃
@@ -66,12 +66,12 @@ something does and `2` for a usage or configuration error.
 
 ## Use cases
 
-Each one has files you can try in [examples/use-cases](examples/use-cases). Clone the
+Each one has files you can try in [examples/use-cases](https://github.com/PDasilva22/aisentinel/tree/main/examples/use-cases). Clone the
 repository and run the commands from its root.
 
 ### Check an agent before you give it tools
 
-[`before.py`](examples/use-cases/agent/before.py) lets the model write SQL, puts a
+[`before.py`](https://github.com/PDasilva22/aisentinel/blob/main/examples/use-cases/agent/before.py) lets the model write SQL, puts a
 user's name in the system prompt and offers a tool that runs any command:
 
 ```bash
@@ -86,7 +86,7 @@ aisentinel scan --target examples/use-cases/agent/before.py
 │ LOW      │ AISEC-015 │ LLM web app with no known guardrails library in before.py  │ before.py:9  │
 ```
 
-[`after.py`](examples/use-cases/agent/after.py) does the same job with a parameterised
+[`after.py`](https://github.com/PDasilva22/aisentinel/blob/main/examples/use-cases/agent/after.py) does the same job with a parameterised
 query, a clean system prompt and one narrow tool. Only the AISEC-015 notice is left.
 
 ### Look at a repository before you open it with a coding agent
@@ -227,7 +227,7 @@ they document.
 
 ## Configuration
 
-Save [aisentinel.example.yaml](aisentinel.example.yaml) as `aisentinel.yaml` in the
+Save [aisentinel.example.yaml](https://github.com/PDasilva22/aisentinel/blob/main/aisentinel.example.yaml) as `aisentinel.yaml` in the
 directory you run the command from, or pass it with `--config`. It can turn rules off,
 exclude paths, hide low severities and set the failure threshold.
 
@@ -382,14 +382,14 @@ ruff format --check .
 Detectors live in `src/aisentinel/scanner/` and the rule catalogue in
 `src/aisentinel/rules/`. When you change a detector, add samples to
 `benchmarks/cases.yaml`, never to `heldout.yaml`. There is a walkthrough of the examples
-in [examples/DEMO.md](examples/DEMO.md).
+in [examples/DEMO.md](https://github.com/PDasilva22/aisentinel/blob/main/examples/DEMO.md).
 
 ## Security
 
-To report a vulnerability in AISentinel itself, follow [SECURITY.md](SECURITY.md).
+To report a vulnerability in AISentinel itself, follow [SECURITY.md](https://github.com/PDasilva22/aisentinel/blob/main/SECURITY.md).
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE). You can use, modify and distribute
+[GNU Affero General Public License v3.0](https://github.com/PDasilva22/aisentinel/blob/main/LICENSE). You can use, modify and distribute
 AISentinel. If you offer a modified version as a network service, you must make its
 source available to its users.
